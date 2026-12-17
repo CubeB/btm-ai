@@ -1,0 +1,16 @@
+[package]
+name = "ai_plus"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "An opt-in computer player for btm: a mod the core loads from a file beside the game's own ai module"
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+panic = "abort"
+opt-level = "z"
+lto = true
+codegen-units = 1
+debug = false

@@ -1,0 +1,487 @@
+diff --git a/core/src/play/host.rs b/core/src/play/host.rs
+index c787cc6..07465a3 100644
+--- a/core/src/play/host.rs
++++ b/core/src/play/host.rs
+@@ -86,6 +86,8 @@ pub struct Host {
+     pub delivering: bool,
+     // calls
+     pub stack: Vec<(Module, String)>,
++    /// The computer-player mod of the run, when one was chosen (`aimod`).
++    pub ai_mod: Option<super::aimod::AiMod>,
+     pub scratch_top: u32,
+     // files
+     pub files: Option<files::vfs::GameFiles>,
+@@ -139,6 +141,7 @@ impl Host {
+             inbox: (0..17).map(|_| VecDeque::new()).collect(),
+             delivering: false,
+             stack: Vec::new(),
++            ai_mod: None,
+             scratch_top: SCRATCH_BASE,
+             files: None,
+             searches: (0..16).map(|_| None).collect(),
+diff --git a/core/src/play/machine.rs b/core/src/play/machine.rs
+index 4ab48a1..c0a57ef 100644
+--- a/core/src/play/machine.rs
++++ b/core/src/play/machine.rs
+@@ -147,6 +147,12 @@ pub fn invoke<C: AsContextMut<Data = Host>>(c: &mut C, m: Module, slot: &str, ar
+     if pre_deliver(m, slot) {
+         deliver_inbox(c, m)?;
+     }
++    if m == Module::Ai {
++        // a computer-player mod, when one is loaded, takes some of `ai`'s calls
++        if let Some(r) = super::aimod::around(c, slot, args, |c| invoke_raw(c, m, slot, args, results)) {
++            return r;
++        }
++    }
+     let r = invoke_raw(c, m, slot, args, results);
+     if m == Module::Scripts && slot == "PoseUnitModel" {
+         if let Some(Val::I32(u)) = args.first() {
+@@ -724,6 +730,58 @@ impl Machine {
+             v.push(info);
+         }
+         self.store.data_mut().mods = v;
++        self.load_ai_mod(&mut once)
++    }
++
++    /// Loads the computer-player mod that was chosen for the run, if one was (`aimod`): a module with a window and a table
++    /// of its own, and the imports any module may have.
++    fn load_ai_mod(&mut self, once: &mut HashMap<(Module, String), Arc<OnceLock<Func>>>) -> Result<(), String> {
++        use super::aimod::{AiMod, MOD_BASE, MOD_SIZE, MOD_TABLE};
++        let Some((wasm, players)) = super::aimod::chosen() else { return Ok(()) };
++        self.store.data().mem.fill(MOD_BASE, MOD_SIZE as usize, 0);
++        let table = Table::new(&mut self.store, TableType::new(RefType::Func, MOD_TABLE, Some(MOD_TABLE)), Ref::Func(wasmi::Nullable::Null)).map_err(|e| format!("AI mod: table: {e}"))?;
++        let mut linker = <Linker<Host>>::new(&self.engine);
++        linker.allow_shadowing(true);
++        linker.define("env", "memory", self.memory).map_err(|e| e.to_string())?;
++        linker.define("env", "__indirect_function_table", table).map_err(|e| e.to_string())?;
++        let canon = crate::nan::canonicalize(&wasm).ok_or("AI mod: nan rewrite")?;
++        let wm = WModule::new(&self.engine, &canon[..]).map_err(|e| format!("AI mod: compile: {e}"))?;
++        for imp in wm.imports() {
++            let (group, n) = (imp.module(), imp.name());
++            if group == "env" {
++                continue;
++            }
++            let Some(fty) = imp.ty().func() else { return Err(format!("AI mod: import {group}.{n} is not a function")) };
++            let d = ImportDesc { group: group.to_string(), name: n.to_string(), ty: fty.clone() };
++            let target = resolve_import(&d, once).map_err(|e| format!("AI mod: {e}"))?;
++            define_import(&mut self.store, &mut linker, &d, target).map_err(|e| format!("AI mod: {e}"))?;
++        }
++        let instance = linker.instantiate_and_start(&mut self.store, &wm).map_err(|e| format!("AI mod: instantiate: {e}"))?;
++        let store = &mut self.store;
++        let (create, update, destroy) = super::aimod::exports(&mut |name| match instance.get_export(&*store, name) {
++            Some(Extern::Func(f)) => Some(f),
++            _ => None,
++        })
++        .map_err(|e| e.to_string())?;
++        let mut data_words = Vec::new();
++        for word in ["g_game", "g_simGlobals", "g_extTdf", "g_blockBase"] {
++            if let Some(Extern::Global(g)) = instance.get_export(&self.store, word) {
++                if let Val::I32(a) = g.get(&self.store) {
++                    data_words.push((word.to_string(), a as u32));
++                }
++            }
++        }
++        if let Some(Extern::Func(f)) = instance.get_export(&self.store, "__fuel_set") {
++            f.call(&mut self.store, &[Val::I64(i64::MAX / 4)], &mut []).map_err(|e| format!("AI mod: fuel: {e}"))?;
++        }
++        let debug = match instance.get_export(&self.store, "g_debug") {
++            Some(Extern::Global(g)) => match g.get(&self.store) {
++                Val::I32(a) => Some(a as u32),
++                _ => None,
++            },
++            _ => None,
++        };
++        self.store.data_mut().ai_mod = Some(AiMod { create, update, destroy, data_words, players, debug });
+         Ok(())
+     }
+ }
+diff --git a/core/src/play/mod.rs b/core/src/play/mod.rs
+index e49926f..c24cf54 100644
+--- a/core/src/play/mod.rs
++++ b/core/src/play/mod.rs
+@@ -1,5 +1,6 @@
+ //! `CORE play`: plays a scenario with the modules of the game.
+ #![allow(dead_code)]
++pub mod aimod;
+ pub mod cmds;
+ pub mod scenario;
+ pub mod setup;
+diff --git a/core/src/play/run.rs b/core/src/play/run.rs
+index fdb0229..c4abe07 100644
+--- a/core/src/play/run.rs
++++ b/core/src/play/run.rs
+@@ -13,10 +13,16 @@ pub struct Args {
+     pub game: String,
+     pub scenario: String,
+     pub out: String,
++    /// `--ai FILE`: a computer-player mod (`aimod`), and `--ai-players N,N`: the slots it plays for (all, without it).
++    pub ai: Option<String>,
++    pub ai_players: Option<String>,
++    /// `--report N`: a line for each player every N ticks and at the end, on stderr.
++    pub report: Option<u32>,
+ }
+ 
+ pub fn parse_args(args: &[String]) -> Result<Args, String> {
+     let (mut game, mut scenario, mut out) = (None, None, None);
++    let (mut ai, mut ai_players, mut report) = (None, None, None);
+     let mut i = 0;
+     while i < args.len() {
+         match args[i].as_str() {
+@@ -28,13 +34,25 @@ pub fn parse_args(args: &[String]) -> Result<Args, String> {
+                 out = args.get(i + 1).cloned();
+                 i += 2;
+             }
++            "--ai" => {
++                ai = args.get(i + 1).cloned();
++                i += 2;
++            }
++            "--ai-players" => {
++                ai_players = args.get(i + 1).cloned();
++                i += 2;
++            }
++            "--report" => {
++                report = args.get(i + 1).and_then(|v| v.parse().ok());
++                i += 2;
++            }
+             s => {
+                 scenario = Some(s.to_string());
+                 i += 1;
+             }
+         }
+     }
+-    Ok(Args { game: game.ok_or("usage: core play --game DIR scenarios/NAME.txt --out DIR")?, scenario: scenario.ok_or("no scenario")?, out: out.ok_or("no --out")? })
++    Ok(Args { game: game.ok_or("usage: core play --game DIR scenarios/NAME.txt --out DIR")?, scenario: scenario.ok_or("no scenario")?, out: out.ok_or("no --out")?, ai, ai_players, report })
+ }
+ 
+ struct Files {
+@@ -101,6 +119,9 @@ fn run_inner(args: &[String]) -> Result<(), String> {
+     let text = std::fs::read_to_string(&a.scenario).map_err(|e| format!("testmode: cannot read {}: {e}", a.scenario))?;
+     let sc = scenario::parse(&a.scenario, &text)?;
+     let use_pres = std::env::var_os("CORE_NOPRES").is_none();
++    if let Some(file) = &a.ai {
++        super::aimod::choose_file(file, a.ai_players.as_deref())?;
++    }
+     let mut m = Machine::new_with(use_pres)?;
+     {
+         let stem = std::path::Path::new(&a.scenario).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+@@ -247,7 +268,13 @@ fn run_inner(args: &[String]) -> Result<(), String> {
+                 dump_state(store, n);
+             }
+         }
+-        if tick::match_over(host(store)) {
++        let over = tick::match_over(host(store));
++        if let Some(k) = a.report {
++            if over || n == sc.ticks || (k > 0 && n % k == 0) {
++                eprint!("{}", super::aimod::report(host(store), n));
++            }
++        }
++        if over {
+             last_msg = format!("testmode: game over at tick {n}");
+             break;
+         }
+diff --git a/playtest/src/main.rs b/playtest/src/main.rs
+index cb2a264..18e66dc 100644
+--- a/playtest/src/main.rs
++++ b/playtest/src/main.rs
+@@ -15,11 +15,13 @@ use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender};
+ use std::sync::{Arc, Mutex};
+ use std::time::{Duration, Instant};
+ 
+-const USAGE: &str = "usage: btm-playtest [--game DIR] [--size WxH|native] [--fullscreen] [--keep-running] [--headless --script FILE --shots DIR --frames N [--realtime]]
++const USAGE: &str = "usage: btm-playtest [--game DIR] [--size WxH|native] [--fullscreen] [--keep-running] [--ai FILE [--ai-players N,N]] [--headless --script FILE --shots DIR --frames N [--realtime]]
+   --game DIR       the Total Annihilation 3.1c directory (default: $TA_DIR, then ~/.ta)
+   --size WxH       the size matches are shown at, 640x480 to 3840x2160 (default: 640x480); native: the monitor's
+   --fullscreen     start in full screen; Alt+Enter switches
+   --keep-running   do not stop the game while the window has no focus
++  --ai FILE        a computer-player mod (a .wasm such as ai_plus's) that plays for the computer players
++  --ai-players N,N the player slots (0 to 9) the mod plays for; without it, every computer player
+   --headless       no window: plays --script (lines '<frame> mouse move X Y', '<frame> key down K', '<frame> shot') and writes PNGs";
+ 
+ #[derive(Default)]
+@@ -136,6 +138,8 @@ struct Args {
+     script: Option<String>,
+     shots: String,
+     frames: u32,
++    ai: Option<String>,
++    ai_players: Option<String>,
+ }
+ 
+ fn args() -> Result<Args, String> {
+@@ -151,6 +155,8 @@ fn args() -> Result<Args, String> {
+         script: None,
+         shots: ".".into(),
+         frames: 600,
++        ai: None,
++        ai_players: None,
+     };
+     let mut it = std::env::args().skip(1);
+     while let Some(k) = it.next() {
+@@ -164,6 +170,8 @@ fn args() -> Result<Args, String> {
+             "--realtime" => a.realtime = true,
+             "--script" => a.script = Some(v()?),
+             "--shots" => a.shots = v()?,
++            "--ai" => a.ai = Some(v()?),
++            "--ai-players" => a.ai_players = Some(v()?),
+             "--frames" => a.frames = v()?.parse().map_err(|_| "--frames needs a number")?,
+             _ => return Err(format!("unknown argument {k}")),
+         }
+@@ -171,6 +179,9 @@ fn args() -> Result<Args, String> {
+     if !std::path::Path::new(&a.game).is_dir() {
+         return Err(format!("no game directory {}", a.game));
+     }
++    if a.ai_players.is_some() && a.ai.is_none() {
++        return Err("--ai-players needs --ai".into());
++    }
+     Ok(a)
+ }
+ 
+@@ -332,6 +343,9 @@ fn windowed(a: &Args, rx: Receiver<(live::Packet, CursorAt)>, link: &Link) -> Re
+ fn run() -> Result<(), String> {
+     let a = args().map_err(|e| format!("{e}\n{USAGE}"))?;
+     let script = a.script.as_deref().map(read_script).transpose()?;
++    if let Some(file) = &a.ai {
++        engine_core::play::aimod::choose_file(file, a.ai_players.as_deref())?;
++    }
+     btm_raster::vfs::HPI_LIMIT.store(usize::MAX, Ordering::Relaxed);
+     let size = match a.size {
+         _ if !a.headless => open_window(&a)?,
+diff --git a/core/src/play/aimod.rs b/core/src/play/aimod.rs
+new file mode 100644
+index 0000000..336417b
+--- /dev/null
++++ b/core/src/play/aimod.rs
+@@ -0,0 +1,234 @@
++//! A computer-player mod: one more module, read from a file when the run starts, that plays for chosen computer players in
++//! place of the `ai` module's build and squad logic. No part of this is in the interface specs: with no mod named, nothing here
++//! runs and a run is what it was.
++//!
++//! The mod is not one of the game's modules and has no manifest entry. To the host it is `ai` under another instance: what it
++//! publishes is routed as `ai`'s, so it can publish the kinds `ai` can and no others. The `ai` module stays loaded and keeps
++//! every record it owns (`PlayerAI`, the squad manager, the squads), which the profile load, the state hash and the human
++//! players' groups all read; the mod keeps its own state in its window and in memory it allocates.
++//!
++//! What the mod exports, each taking the player's slot index:
++//! - `AiModCreate(player)`: after `ai.CreatePlayerAI` of a player the mod plays for.
++//! - `AiModUpdate(player)`: each tick, in place of `ai.UpdatePlayerAI`.
++//! - `AiModDestroy(player)`: before `ai.DestroyPlayerAI`.
++//! The data words `g_game`, `g_simGlobals`, `g_extTdf` and `g_blockBase` are written before each call, when it exports them.
++//! It is linked at `MOD_BASE` with a table of its own, and may import any slot a module may.
++
++use super::host::*;
++use super::layout_gen as L;
++use super::machine::{err, fatal, host};
++use super::routes::Module;
++use std::sync::Mutex;
++use wasmi::{AsContextMut, Func, Val};
++
++/// The mod's window: its data, bss and stack. The game's modules start at 196608, and nothing of theirs is below it.
++pub const MOD_BASE: u32 = 65536;
++pub const MOD_SIZE: u32 = 131072;
++/// The entries of the mod's own function table.
++pub const MOD_TABLE: u32 = 256;
++
++const PLAYER_COMPUTER: u8 = 2;
++const PLAYER_HUMAN: u8 = 1;
++
++/// What a run is asked to load, set before the machine is made.
++struct Choice {
++    wasm: Vec<u8>,
++    /// Bit `n` set: the mod plays for slot `n`, when a computer player has it.
++    players: u16,
++}
++
++static CHOICE: Mutex<Option<Choice>> = Mutex::new(None);
++
++/// Names the mod of the runs to come: the bytes of its module, and the slots it plays for (`None`: every computer player).
++pub fn choose(wasm: Vec<u8>, players: Option<u16>) {
++    *CHOICE.lock().unwrap_or_else(|e| e.into_inner()) = Some(Choice { wasm, players: players.unwrap_or(u16::MAX) });
++}
++
++/// Reads `--ai FILE` and `--ai-players N,N,...` values as `choose` takes them.
++pub fn choose_file(file: &str, players: Option<&str>) -> Result<(), String> {
++    let wasm = std::fs::read(file).map_err(|e| format!("cannot read the AI mod {file}: {e}"))?;
++    let mask = match players {
++        None => None,
++        Some(list) => {
++            let mut mask = 0u16;
++            for n in list.split(',') {
++                match n.trim().parse::<u32>() {
++                    Ok(n) if n < 10 => mask |= 1 << n,
++                    _ => return Err(format!("--ai-players: {n} is not a player slot, 0 to 9")),
++                }
++            }
++            Some(mask)
++        }
++    };
++    choose(wasm, mask);
++    Ok(())
++}
++
++/// The bytes and the players of the mod that was chosen, if one was.
++pub fn chosen() -> Option<(Vec<u8>, u16)> {
++    CHOICE.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|c| (c.wasm.clone(), c.players))
++}
++
++/// The loaded mod, in the host data.
++pub struct AiMod {
++    pub create: Func,
++    pub update: Func,
++    pub destroy: Func,
++    pub data_words: Vec<(String, u32)>,
++    pub players: u16,
++    /// Where the mod's `g_debug` is, if it exports one: `DEBUG_WORDS` words that `report` prints as they are.
++    pub debug: Option<u32>,
++}
++
++pub const DEBUG_WORDS: u32 = 16;
++
++fn player_record(h: &Host, slot: u32) -> u32 {
++    h.game + L::Game::players + slot * L::Player::SIZE
++}
++
++/// Whether the mod plays for the slot: a slot it was given, held by an active computer player.
++fn plays(h: &Host, slot: u32) -> bool {
++    let Some(m) = h.ai_mod.as_ref() else { return false };
++    if slot >= 10 || m.players & (1 << slot) == 0 {
++        return false;
++    }
++    let p = player_record(h, slot);
++    h.mem.r32(p + L::Player::active) != 0 && h.mem.r8(p + L::Player::type_) == PLAYER_COMPUTER
++}
++
++fn slot_arg(args: &[Val]) -> Option<u32> {
++    match args.first() {
++        Some(Val::I32(v)) if *v >= 0 => Some(*v as u32),
++        _ => None,
++    }
++}
++
++/// Calls one of the mod's functions as a call of `ai`: the data words first, and `ai` on the stack while it runs, so that
++/// what it publishes is `ai`'s.
++fn call<C: AsContextMut<Data = Host>>(c: &mut C, name: &str, pick: fn(&AiMod) -> Func, slot: u32) -> Result<(), wasmi::Error> {
++    let h = host(c);
++    let Some(m) = h.ai_mod.as_ref() else { return Ok(()) };
++    let func = pick(m);
++    if h.stack.len() >= CALL_CAP {
++        return fatal(c, format!("slot {name}: called past the cap of {CALL_CAP} module calls on the stack"));
++    }
++    for (word, at) in &m.data_words {
++        let v = match word.as_str() {
++            "g_game" => h.game,
++            "g_simGlobals" => h.sim,
++            "g_extTdf" => u32::from_le_bytes(*b"tdf\0"),
++            "g_blockBase" => BLOCK_BASE,
++            _ => 0,
++        };
++        h.mem.w32(*at, v);
++    }
++    h.stack.push((Module::Ai, name.to_string()));
++    h.mods[Module::Ai as usize].on_stack += 1;
++    let mark = h.scratch_top;
++    h.calls += 1;
++    let r = func.call(&mut *c, &[Val::I32(slot as i32)], &mut []);
++    let h = host(c);
++    h.scratch_top = mark;
++    h.stack.pop();
++    h.mods[Module::Ai as usize].on_stack -= 1;
++    if let Err(e) = &r {
++        if h.fatal.is_none() {
++            h.fatal = Some(format!("the AI mod trapped in {name} at tick {}: {e}", h.tick));
++        }
++    }
++    r
++}
++
++/// A call of an `ai` slot, when a mod is loaded. `stock` makes the call of the `ai` module itself; the answer says whether
++/// the slot was dealt with here.
++pub fn around<C, F>(c: &mut C, slot: &str, args: &[Val], stock: F) -> Option<Result<(), wasmi::Error>>
++where
++    C: AsContextMut<Data = Host>,
++    F: FnOnce(&mut C) -> Result<(), wasmi::Error>,
++{
++    host(c).ai_mod.as_ref()?;
++    let player = slot_arg(args)?;
++    match slot {
++        "CreatePlayerAI" => Some(stock(c).and_then(|()| if plays(host(c), player) { call(c, "AiModCreate", |m| m.create, player) } else { Ok(()) })),
++        "DestroyPlayerAI" => {
++            let first = if plays(host(c), player) { call(c, "AiModDestroy", |m| m.destroy, player) } else { Ok(()) };
++            Some(first.and_then(|()| stock(c)))
++        }
++        // `ai` gives its squads orders only for a computer player. For the length of the call the player is a human to it,
++        // which leaves the pass that every player gets (the weapons' retargeting) and none of the squad timers.
++        "UpdateSquads" if plays(host(c), player) => {
++            let h = host(c);
++            let at = player_record(h, player) + L::Player::type_;
++            h.mem.w8(at, PLAYER_HUMAN);
++            let r = stock(c);
++            host(c).mem.w8(at, PLAYER_COMPUTER);
++            Some(r)
++        }
++        "UpdatePlayerAI" if plays(host(c), player) => Some(call(c, "AiModUpdate", |m| m.update, player)),
++        _ => None,
++    }
++}
++
++/// The mod's functions from its instance's exports.
++pub fn exports(get: &mut dyn FnMut(&str) -> Option<Func>) -> Result<(Func, Func, Func), wasmi::Error> {
++    let mut need = |name: &str| get(name).ok_or_else(|| err(format!("the AI mod does not export {name}")));
++    Ok((need("AiModCreate")?, need("AiModUpdate")?, need("AiModDestroy")?))
++}
++
++/// A line for each player in the match: what it has and what it has made, for comparing computer players.
++pub fn report(h: &Host, tick: u32) -> String {
++    let units = h.blk(h.g32(L::Game::units));
++    let pool = h.g16(L::Game::poolCount) as u32;
++    let mut alive = [0u32; 10];
++    let mut armed = [0u32; 10];
++    let mut roster: [std::collections::BTreeMap<String, u32>; 10] = Default::default();
++    for i in 1..pool {
++        let u = units + L::Unit::SIZE * i;
++        let flags = h.mem.r32(u + L::Unit::flags);
++        let p = h.mem.r8(u + L::Unit::playerIndex) as usize;
++        if flags & 0x1000_0000 == 0 || p >= 10 {
++            continue;
++        }
++        alive[p] += 1;
++        let def = h.blk(h.mem.r32(u + L::Unit::def));
++        *roster[p].entry(String::from_utf8_lossy(&h.mem.field_str(def + L::UnitDef::unitname, 32)).into_owned()).or_default() += 1;
++        // a finished unit that can move and has a weapon
++        if h.mem.rf32(u + L::Unit::buildLeft) == 0.0 && h.mem.r8(def + L::UnitDef::mobile) != 0 && h.mem.r32(def + L::UnitDef::weapons) != 0 {
++            armed[p] += 1;
++        }
++    }
++    let mut out = String::new();
++    if let Some(at) = h.ai_mod.as_ref().and_then(|m| m.debug) {
++        let words: Vec<String> = (0..DEBUG_WORDS).map(|i| (h.mem.r32(at + 4 * i) as i32).to_string()).collect();
++        out += &format!("report tick {tick} mod debug {}\n", words.join(" "));
++    }
++    for slot in 0..10u32 {
++        let p = player_record(h, slot);
++        if h.mem.r32(p + L::Player::active) == 0 {
++            continue;
++        }
++        let who = match h.mem.r8(p + L::Player::type_) {
++            PLAYER_COMPUTER if plays(h, slot) => "mod",
++            PLAYER_COMPUTER => "ai",
++            PLAYER_HUMAN => "human",
++            _ => "other",
++        };
++        out += &format!(
++            "report tick {tick} player {slot} {who} units {} armed {} metal {:.0} +{:.1} energy {:.0} +{:.1} made_metal {:.0} made_energy {:.0} kills {} losses {}\n",
++            alive[slot as usize],
++            armed[slot as usize],
++            h.mem.rf32(p + L::Player::metal),
++            h.mem.rf32(p + L::Player::metalIncome),
++            h.mem.rf32(p + L::Player::energy),
++            h.mem.rf32(p + L::Player::energyIncome),
++            f64::from_bits(h.mem.r64(p + L::Player::totalMetalProduced)),
++            f64::from_bits(h.mem.r64(p + L::Player::totalEnergyProduced)),
++            h.mem.r16(p + L::Player::kills),
++            h.mem.r16(p + L::Player::losses),
++        );
++        let has: Vec<String> = roster[slot as usize].iter().map(|(name, n)| format!("{name} {n}")).collect();
++        out += &format!("report tick {tick} player {slot} has {}", has.join(", "));
++        out.push(char::from(10u8));
++    }
++    out
++}
