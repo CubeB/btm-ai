@@ -1,8 +1,10 @@
-# About this branch
+# About this repository
 
-This branch is not the `btm-ai` library on `main`. It holds `ai_plus`, an opt-in computer-player mod for btm
-(`ozgb/btm`), kept here so that it can be looked at without a branch or a pull request on btm itself. Nothing here has
-been proposed to btm.
+This repository holds `ai_plus`, an opt-in computer-player mod for btm (`ozgb/btm`), kept here so that it can be
+looked at without a branch or a pull request on btm itself. Nothing here has been proposed to btm.
+
+It replaced what was on `main` before: a clean-room AI library written from a behavioural spec. That work is kept,
+whole, on the branch `spec-library`.
 
 - `README.md`: what the mod does, how it is called, what was measured against btm's own `ai` and what was not.
 - `src/`, `build.sh`, `arena.sh`, `scenarios/`: the mod's crate. It builds inside a btm checkout, as the directory
@@ -13,7 +15,7 @@ been proposed to btm.
 To try it:
 
     git clone https://github.com/ozgb/btm && cd btm && git checkout d4f34fa
-    git clone -b ai-plus https://github.com/CubeB/btm-ai ai_plus
+    git clone https://github.com/CubeB/btm-ai ai_plus
     git apply ai_plus/core-hook.patch
     sh ai_plus/build.sh            # then as README.md says
 
@@ -22,8 +24,8 @@ Decisions that may be non-conformant for btm, to be settled before any of this i
 - the mod hook in the core, and the player shown as a human around `ai.UpdateSquads`;
 - the mod's memory window at 65536, which nothing in btm's repository claims but no document there confirms;
 - the design follows RWE's skirmish AI (GPL-3) as a rewrite, not a port, by someone who read that AI's source
-  (never `src/rwe/ai/classic/` or the documents on the original game). This is not the clean-room route `main`
-  describes, and btm's `CONTRIBUTING.md` has no written exception for it.
+  (never `src/rwe/ai/classic/` or the documents on the original game). This is not the clean-room route the
+  `spec-library` branch describes, and btm's `CONTRIBUTING.md` has no written exception for it.
 
 Tested: headless matches against `ai` only (ARM against ARM). Not tested: a match watched in a window, play against
 a person, any side but ARM.
