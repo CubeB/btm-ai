@@ -675,7 +675,9 @@ fn distance(a: Cell, b: Cell) -> i32 {
 /// Whether the commander is in danger away from home, and so not to be given work. It is sent home when it is.
 fn recall_commander(commander: Unit, memory: &mut Memory, world: &World, now: u32) -> bool {
     let at = commander.cell();
-    let threatened = world.intruder.is_some_and(|enemy| distance(enemy.cell(), at) <= COMMANDER_THREAT);
+    // The enemy commander counts wherever the two meet: away from home the commander builds near itself and can walk
+    // into the other's reach, and two commanders that kill each other end both sides at once.
+    let threatened = world.intruder.into_iter().chain(world.commander).any(|enemy| distance(enemy.cell(), at) <= COMMANDER_THREAT);
     if (commander.health_percent() >= COMMANDER_HURT && !threatened) || distance(at, world.home) <= HOME_NEAR {
         return false;
     }

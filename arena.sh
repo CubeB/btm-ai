@@ -34,7 +34,7 @@ done
 IFS=' '
 
 run() {
-  CORE_NOPRES=1 "$CORE" play --game "$GAME" "$OUT/$1.txt" --out "$OUT/$1.out" --ai "$MOD" --ai-players "$2" --report 1000000 > "$OUT/$1.log" 2>&1 || true
+  CORE_NOPRES=1 "$CORE" play --game "$GAME" "$OUT/$1.txt" --out "$OUT/$1.out" --ai-mod "$MOD" --ai-mod-players "$2" --report 1000000 > "$OUT/$1.log" 2>&1 || true
 }
 
 # JOBS matches at a time.

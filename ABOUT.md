@@ -9,12 +9,13 @@ whole, on the branch `spec-library`.
 - `README.md`: what the mod does, how it is called, what was measured against btm's own `ai` and what was not.
 - `src/`, `build.sh`, `arena.sh`, `scenarios/`: the mod's crate. It builds inside a btm checkout, as the directory
   `ai_plus/` at its root (it includes `core/src/play/layout_gen.rs` and uses `tools/wasm_fuel.py`).
-- `core-hook.patch`: the change to btm's core and playtest that loads a mod (`--ai`, `--ai-players`, `--report`,
-  and the new `core/src/play/aimod.rs`), against btm `d4f34fa`. With no mod named, a run is what it was.
+- `core-hook.patch`: the change to btm's core and playtest that loads a mod (`--ai-mod`, `--ai-mod-players`,
+  `--report`, and the new `core/src/play/aimod.rs`), against btm `9044391`. With no mod named, a run is what it was.
+  The flags were `--ai` and `--ai-players` until btm's playtest took `--ai` for the computer seats of a hosted match.
 
 To try it:
 
-    git clone https://github.com/ozgb/btm && cd btm && git checkout d4f34fa
+    git clone https://github.com/ozgb/btm && cd btm && git checkout 9044391
     git clone https://github.com/CubeB/btm-ai ai_plus
     git apply ai_plus/core-hook.patch
     sh ai_plus/build.sh            # then as README.md says
