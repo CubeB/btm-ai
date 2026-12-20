@@ -260,7 +260,7 @@ index 57a60fb..aac2f27 100644
              files: None,
              searches: (0..16).map(|_| None).collect(),
 diff --git a/core/src/play/machine.rs b/core/src/play/machine.rs
-index 97243e7..2e9e5fb 100644
+index b0055f9..693b795 100644
 --- a/core/src/play/machine.rs
 +++ b/core/src/play/machine.rs
 @@ -180,7 +180,12 @@ pub fn invoke<C: AsContextMut<Data = Host>>(c: &mut C, m: Module, slot: &str, ar
@@ -277,7 +277,7 @@ index 97243e7..2e9e5fb 100644
      super::viewer::post(c, vw);
      if m == Module::Scripts && slot == "PoseUnitModel" {
          if let Some(Val::I32(u)) = args.first() {
-@@ -795,6 +800,60 @@ impl Machine {
+@@ -824,6 +829,67 @@ impl Machine {
              v.push(info);
          }
          self.store.data_mut().mods = v;
@@ -295,8 +295,15 @@ index 97243e7..2e9e5fb 100644
 +        linker.allow_shadowing(true);
 +        crate::wasm::define(&mut linker, &self.store, "env", "memory", self.memory)?;
 +        crate::wasm::define(&mut linker, &self.store, "env", "__indirect_function_table", table)?;
-+        let canon = crate::nan::canonicalize(&wasm).ok_or("AI mod: nan rewrite")?;
-+        let wm = crate::wasm::module(&self.engine, "ai_mod", &canon[..]).map_err(|e| format!("AI mod: compile: {e}"))?;
++        // checked as the game modules are (spec 4.9): validated, a core module, its float operations wrapped by the build
++        wasmparser::Validator::new_with_features(wasmparser::WasmFeatures::all()).validate_all(&wasm).map_err(|e| format!("AI mod: compile: {e}"))?;
++        if !crate::nan::is_core_module(&wasm) {
++            return Err("AI mod: compile: not a core module".into());
++        }
++        if let Some(why) = crate::nan::refusal(&wasm) {
++            return Err(format!("AI mod: nan_unwrapped: {why}"));
++        }
++        let wm = crate::wasm::module(&self.engine, "ai_mod", &wasm[..]).map_err(|e| format!("AI mod: compile: {e}"))?;
 +        for imp in wm.imports() {
 +            let (group, n) = (imp.module(), imp.name());
 +            if group == "env" {
@@ -350,7 +357,7 @@ index a53dbfa..135806c 100644
  pub mod scenario;
  pub mod setup;
 diff --git a/core/src/play/run.rs b/core/src/play/run.rs
-index 9d602f5..635d209 100644
+index dde16ea..142c54c 100644
 --- a/core/src/play/run.rs
 +++ b/core/src/play/run.rs
 @@ -13,10 +13,16 @@ pub struct Args {
