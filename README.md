@@ -72,7 +72,14 @@ either side and added units work.
 - **Army** (`src/army.rs`). Fighting units gather in front of the base, leave together as a wave of six (three after two
   minutes) for the nearest enemy building, and are followed by later units in batches of three. A unit is ordered to
   attack the target itself, which takes it there and ends when the target is dead; a unit that cannot attack it goes
-  along. A wave of eight or more goes for the enemy commander. A wave worn down to two is over. Units at home go for an
+  along. A wave of eight or more goes for the enemy commander, if it is half as strong again as what guards it (strength as
+  below). Once begun, the strike keeps the commander as the wave's target while the commander's health keeps falling,
+  however the wave is worn down; after a minute with no new low it is given up for the buildings, and none is begun
+  for three minutes. The wave is sent afresh as it turns either way. A wave worn down to two is over.
+- **Strength.** A unit is worth the square root of its health left times its firepower, and a force the sum of that over
+  its units (by Lanchester's square law, the square of the sum is what a force can do). What guards a unit is the armed
+  units within 24 cells of it, towers among them. A commander's weapon that costs energy a shot (its D-gun) is left
+  out of its firepower: counted, it made the commander alone worth some fifty fighting units. Units at home go for an
   enemy that comes near. A unit is given an order only when it has none: when it holds its idle order, or the order a
   new unit has to leave its factory's pad.
 - **Water** (`src/terrain.rs`). The map's ground is surveyed once into the areas a land unit can walk between. Where the
@@ -144,13 +151,33 @@ two written: 11 counted right, 14 counted right with an opening of one and one).
 matches between two builds is within what one arena run varies by. On 36 matches: more factories from a store a third
 full, not 60% (26 won early and 905 of `ai`'s units killed, against 28 and 983).
 
+On 72 matches (the three land maps, seeds 1 to 12, both seats), from 2026-12-21:
+
+| Build | Won early | Lost | Units lost: mod | Units lost: `ai` | Units left: `ai` |
+| --- | --- | --- | --- | --- | --- |
+| as it was | 51 | 0 | 722 | 1960 | 694 |
+| **kept while the commander's health keeps falling (kept)** | **54** | **0** | **721** | **2190** | **556** |
+
+In the matches that did not end, a wave that went for the commander and was worn below eight turned back to the
+nearest building, and the units sent later went there while the first stayed on the commander: the wave split, and the
+commander repaired itself (one fell to 11% and was back at 17%). Kept on the commander for good (27 won early of 36,
+against 28), waves won those matches but lost others, where a commander at its base stood at full health for ten minutes while the wave was killed
+around it, and turning to the buildings had won. Kept only while the strike gains, it wins both kinds more often.
+
+Tried and not kept: an extractor first while metal has run out as well as energy (24 and 25 won early of 36, against
+27). On Painted Desert the opening builds four solar collectors on one extractor, and this fixed that match, but metal
+runs out through most of a match and the rule left the energy short elsewhere, even when kept to a player with more
+energy buildings than extractors.
+
 ## Plan
 
 Not built, in the order of what should gain most:
 
-1. **Finishing a beaten enemy.** Fifteen of eighteen land matches now end inside 17 minutes, most by the enemy
-   commander's death. In the three that do not, the early waves are lost to the commander and its towers (the mod loses
-   twelve or more units and kills fewer than ten). A strike should be weighed against what guards the commander.
+1. **Finishing a beaten enemy.** Of 72 land matches 18 still reach the end. Two things hold them, from the traces: an
+   opening that waits on metal (on Painted Desert the first fighting unit comes at six and a half minutes, after four
+   solar collectors on one extractor), and waves of six to nine that do the commander less harm than it repairs. The
+   fix for the first must not leave the energy short later (see what was tried); for the second, a strike might wait
+   for a bigger wave, or go first for the builders that repair the commander.
 2. **Ships and sea economy.** On water maps the mod crosses by air and hover only. Shipyards, ships, and extractors and
    energy built on the sea are not used (every water-only type is skipped).
 3. **Seeing only what it has seen.** Contact memory from what the player's units see, scouting, and targets chosen from

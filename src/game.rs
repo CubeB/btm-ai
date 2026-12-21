@@ -394,10 +394,21 @@ impl Def {
     /// The damage of the unit's best weapon for each unit of its reload time: a measure of what it deals, for comparing
     /// types with each other.
     pub fn firepower(self) -> f32 {
+        self.best_weapon(false)
+    }
+
+    /// The firepower of the weapons the unit can keep firing: those that cost no energy or metal a shot, for a
+    /// commander, whose weapon that costs energy (its D-gun) is not its weapon of every shot.
+    pub fn steady_firepower(self) -> f32 {
+        self.best_weapon(self.is_commander())
+    }
+
+    fn best_weapon(self, free_only: bool) -> f32 {
         let mut best = 0.0f32;
         for slot in 0..3 {
             let weapon = address(r32(self.0 + L::UnitDef::weapons + 4 * slot));
-            if weapon != 0 {
+            let costs = |w: u32| r32(w + L::WeaponDef::energyPerShot) != 0 || r32(w + L::WeaponDef::metalPerShot) != 0;
+            if weapon != 0 && !(free_only && costs(weapon)) {
                 let power = ru16(weapon + L::WeaponDef::damage) as f32 / ru16(weapon + L::WeaponDef::reloadTime).max(1) as f32;
                 best = best.max(power);
             }
