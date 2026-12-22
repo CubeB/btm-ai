@@ -1,3 +1,5 @@
 *.wasm
 target/
 .ld-wrap.cmd
+results/
+__pycache__/
