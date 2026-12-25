@@ -15,6 +15,6 @@
   "settings": [
     {"name": "level", "type": "choice", "choices": ["Easy", "Normal", "Fair", "Hard"], "default": "Hard"}
   ],
-  "sends": ["ORDERS_ADD", "ORDERS_QUEUE_BUILD", "UNITS_SET_STATE_BITS"],
+  "sends": [288, 289, 352],
   "store": 131072
 }
