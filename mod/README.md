@@ -7,6 +7,9 @@ own. Campaign missions are left as they are.
 - It gathers its army and attacks in waves: your buildings first, and your commander when the wave is strong enough.
 - Its commander uses the D-gun on any armed enemy that comes within reach.
 
+- With Factory Roulette in the match it plays by its rules: it rolls, buys slots, keeps or discards what it rolled, and builds
+  only what is in its slots.
+
 It gets no extra metal, energy or units at any level. Even on Easy it is stronger than the game's own computer player.
 
 ## Level

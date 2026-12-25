@@ -8,6 +8,7 @@ use crate::army::World;
 use crate::audit;
 use crate::game::{self, Cell, Def, Player, Unit};
 use crate::knob::knob;
+use crate::roulette::{offers, Offer};
 use crate::terrain;
 
 /// Second tier (`tier::ON`): the advanced factory, its constructor and what that builds. A part of the plan, so that
@@ -606,7 +607,7 @@ fn is_fighter(def: Def) -> bool {
 
 /// A fighting unit a factory is asked for: one that can reach the enemy. Where the land is split by water that is a
 /// unit that crosses it, and where it is not, a ground unit.
-fn is_wanted_fighter(def: Def, world: &World) -> bool {
+pub fn is_wanted_fighter(def: Def, world: &World) -> bool {
     is_fighter(def) && if world.split { terrain::crosses(def) } else { !def.flies() }
 }
 
@@ -627,7 +628,7 @@ pub fn fits(def: Def, want: Want) -> bool {
 /// How good a type is for a want: more is better. Most are the cheaper the better; a factory is first one that makes
 /// units that can reach the enemy, then the cheaper, counting what the player has of it already; an energy building is
 /// rated by the energy it gives for its metal.
-fn rate(def: Def, kind: u32, want: Want, world: &World) -> f32 {
+fn rate(def: Def, kind: u32, want: Want, player: Player, world: &World) -> f32 {
     let cost = def.metal_cost().max(1.0);
     match want {
         Want::Extractor | Want::Maker | Want::Storage => -cost,
@@ -642,6 +643,10 @@ fn rate(def: Def, kind: u32, want: Want, world: &World) -> f32 {
             }
             // Sea: while a shipyard is wanted, one comes before every other factory.
             if let Some(rating) = sea::rate_yard(def) {
+                return rating;
+            }
+            // Factory Roulette: one with the best units in its slots, or likely to be rolled.
+            if let Some(rating) = crate::roulette::rate_factory(kind, player, world) {
                 return rating;
             }
             // Another of a cheap factory before the first of a dear one.
@@ -672,7 +677,7 @@ fn choose(builder: Unit, want: Want, skip: usize, world: &World) -> Option<u32> 
             if !sea::fits(builder, def, want).unwrap_or_else(|| fits(def, want)) || passed[..round].contains(&kind) {
                 continue;
             }
-            let rating = rate(def, kind, want, world);
+            let rating = rate(def, kind, want, Player::of_slot(builder.owner()), world);
             if best.is_none_or(|(_, r)| rating > r) {
                 best = Some((kind, rating));
             }
@@ -1089,7 +1094,7 @@ fn build_around(builder: Unit, kind: u32, around: Cell, player: Player, memory: 
 }
 
 /// What a fighting unit is worth for its metal: the damage it deals while it lasts.
-fn worth(def: Def) -> f32 {
+pub fn worth(def: Def) -> f32 {
     worth_by(def, WORTH_LAW)
 }
 
@@ -1117,27 +1122,32 @@ const SIEGE_AFTER: u32 = knob!("SIEGE_AFTER", 6) as u32;
 /// The ground units kept at home where the land is split by water and they cannot reach the enemy.
 const HOME_GUARD: u32 = 4;
 
-/// The best of a factory's types that pass a test, by a rating.
-fn best_of(factory: Unit, test: impl Fn(Def) -> bool, rating: impl Fn(u32, Def) -> f32) -> Option<u32> {
-    let mut pick: Option<(u32, f32)> = None;
-    for kind in factory.def().builds() {
-        let def = Def::of_kind(kind);
+/// The best of what a factory can make now that passes a test, by a rating.
+pub fn best_of(factory: Unit, test: impl Fn(Def) -> bool, rating: impl Fn(&Offer, Def) -> f32) -> Option<Offer> {
+    let mut pick: Option<(Offer, f32)> = None;
+    for offer in offers(factory) {
+        let def = offer.def();
         if test(def) {
-            let r = rating(kind, def);
+            let r = rating(&offer, def);
             if pick.is_none_or(|(_, best)| r > best) {
-                pick = Some((kind, r));
+                pick = Some((offer, r));
             }
         }
     }
-    pick.map(|(kind, _)| kind)
+    pick.map(|(offer, _)| offer)
+}
+
+/// What one of a factory's offers is worth: its type, and the marks a rolled unit has.
+fn worth_of(offer: &Offer, def: Def, factory: Def) -> f32 {
+    worth(def) * offer.better(factory)
 }
 
 /// What an idle factory makes next: a constructor while the player is short of them, then of the fighting units worth
 /// making the one the player has fewest of for its worth.
-fn produce(factory: Unit, player: Player, c: &Census, world: &World) -> Option<u32> {
+fn produce(factory: Unit, player: Player, c: &Census, world: &World) -> Option<Offer> {
     // Second tier: an advanced factory makes its one constructor and nothing else.
     if let Some(made) = tier::produce(factory) {
-        return made;
+        return made.and_then(|kind| offers(factory).find(|o| o.kind == kind));
     }
     // Sea: a shipyard makes its construction ship and its ships by the sea's own rule.
     if let Some(made) = sea::produce(factory, player) {
@@ -1149,8 +1159,8 @@ fn produce(factory: Unit, player: Player, c: &Census, world: &World) -> Option<u
     let constructors = if c.fighters < FIGHTERS_FIRST { EARLY_CONSTRUCTORS.min(CONSTRUCTORS) } else { kept };
     // Second tier: one more while a constructor is kept at the advanced factory (`tier::spare`).
     if c.constructors < constructors + metal_rich(player) as u32 + tier::spare() {
-        if let Some(kind) = best_of(factory, |d| is_constructor(d) && !d.flies(), |_, d| -d.metal_cost()) {
-            return Some(kind);
+        if let Some(made) = best_of(factory, |d| is_constructor(d) && !d.flies(), |_, d| -d.metal_cost()) {
+            return Some(made);
         }
     }
     // Air arm: an aircraft plant makes bombers only, and any factory the anti-air units first (`air::AIR`, `air::AA`).
@@ -1173,17 +1183,20 @@ fn produce(factory: Unit, player: Player, c: &Census, world: &World) -> Option<u
     let wanted = |d: Def| is_wanted_fighter(d, world);
     // Units that outrange a commander's D-gun, for the strike on it: a share of the army once it has some size.
     if crate::army::SIEGE_SHARE > 0.0 && c.fighters >= SIEGE_AFTER && (c.siege as f32) < crate::army::SIEGE_SHARE * c.fighters as f32 {
-        if let Some(kind) = best_of(factory, |d| wanted(d) && d.steady_range() >= crate::army::SIEGE_RANGE, |_, d| worth(d)) {
-            return Some(kind);
+        if let Some(made) = best_of(factory, |d| wanted(d) && d.steady_range() >= crate::army::SIEGE_RANGE, |o, d| worth_of(o, d, factory.def())) {
+            return Some(made);
         }
     }
-    let top = factory.def().builds().map(Def::of_kind).filter(|&d| wanted(d)).map(worth).fold(0.0, f32::max);
+    let top = offers(factory).filter(|o| wanted(o.def())).map(|o| worth_of(&o, o.def(), factory.def())).fold(0.0, f32::max);
     if top > 0.0 {
-        return best_of(factory, |d| wanted(d) && worth(d) >= WORTH_MADE * top, |kind, d| worth(d) / (owned(kind) + 1) as f32);
+        // One not worth making is rated below every other.
+        let made = |o: &Offer| if o.rolled() { crate::roulette::MADE } else { WORTH_MADE };
+        let rating = |o: &Offer, d: Def| if worth_of(o, d, factory.def()) >= made(o) * top { worth_of(o, d, factory.def()) / (owned(o.kind) + 1) as f32 } else { -1.0 };
+        return best_of(factory, wanted, rating);
     }
     // A factory with nothing that reaches the enemy makes the few units that guard the base.
     if c.land_fighters < HOME_GUARD {
-        return best_of(factory, |d| is_fighter(d) && !d.flies(), |kind, d| worth(d) / (owned(kind) + 1) as f32);
+        return best_of(factory, |d| is_fighter(d) && !d.flies(), |o, d| worth_of(o, d, factory.def()) / (owned(o.kind) + 1) as f32);
     }
     None
 }
@@ -1395,9 +1408,11 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     if tier::ON {
         tier::pass(player, memory, &c, world, now);
     }
-    for factory in c.idle_factories.iter() {
-        if let Some(kind) = produce(factory, player, &c, world) {
-            game::queue_build(factory, kind);
+    // Factory Roulette: what was rolled is put away and the dice are rolled before the factories are given work.
+    let told = crate::roulette::pass(player, c.constructors, world);
+    for factory in c.idle_factories.iter().filter(|&f| !told.has(f)) {
+        if let Some(made) = produce(factory, player, &c, world) {
+            crate::roulette::queue(factory, made);
         }
     }
 }

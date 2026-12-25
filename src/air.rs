@@ -37,6 +37,7 @@ use crate::army::{self, World};
 use crate::game::{self, Cell, Def, Player, Unit};
 use crate::knob::knob;
 use crate::plan;
+use crate::roulette::Offer;
 use crate::sight;
 
 /// The fighting units on the ground a player has had at once before its aircraft plant is wanted. A plant costs
@@ -374,11 +375,13 @@ pub fn look(slot: u32, memory: &mut Memory, world: &World) {
             memory.armed = now;
         }
     }
+    // With Factory Roulette a bomber has to be rolled for first, which a small income does not pay.
+    let affords = !crate::roulette::on() || me.metal_income() >= crate::roulette::AIR_INCOME;
     // One for each so many, rounded up.
     let wanted = AA * memory.most as f32;
     let guns_wanted = (wanted as u32 + (wanted > (wanted as u32) as f32) as u32).min(AA_MOST);
     *seen() = Seen {
-        plant_wanted: air && ((memory.ready && plants == 0) || more),
+        plant_wanted: air && ((memory.ready && affords && plants == 0) || more),
         energy_wanted: air && waiting && bombers < keep && short_of_energy(me),
         bombers,
         guns,
@@ -412,6 +415,28 @@ pub fn bombers_due() -> bool {
     level().air > 0 && seen().bombers < seen().keep
 }
 
+/// What a type is worth as an anti-air unit and as a bomber, 0 for one that is none; how much the player is short of
+/// anti-air units, and whether it keeps bombers: what a roll of the dice is weighed by (`roulette`).
+pub fn guards(def: Def) -> f32 {
+    if is_gun(def) { gun_worth(def) } else { 0.0 }
+}
+
+pub fn bombs(def: Def) -> f32 {
+    if is_bomber(def) { def.firepower() / def.metal_cost().max(1.0) } else { 0.0 }
+}
+
+pub fn guns_due() -> f32 {
+    match seen() {
+        s if AA == 0.0 || s.guns_wanted == 0 => 0.0,
+        s if s.guns < s.guns_wanted => 0.6,
+        _ => 0.3,
+    }
+}
+
+pub fn bombers_kept(world: &World) -> f32 {
+    kept(world) as u32 as f32
+}
+
 /// Whether the player's next factory is to be an aircraft plant.
 pub fn plant_wanted() -> bool {
     level().air > 0 && seen().plant_wanted
@@ -431,7 +456,7 @@ const BOMBER_ENERGY: f32 = 0.25;
 /// to the number kept and then nothing; any other factory makes an anti-air unit while the player is short of them.
 /// A plant does not wait for metal to spare as other factories do: a bomber takes a fifth of the metal a second that
 /// a ground unit does, and behind the ground units it would never be begun.
-pub fn produce(factory: Unit, player: Player, world: &World) -> Option<Option<u32>> {
+pub fn produce(factory: Unit, player: Player, world: &World) -> Option<Option<Offer>> {
     if level().air == 0 && AA == 0.0 {
         return None;
     }
@@ -442,14 +467,15 @@ pub fn produce(factory: Unit, player: Player, world: &World) -> Option<Option<u3
         if seen.bombers >= seen.keep || short_of_energy(player) || crate::energy::bomber_waits(def, player) {
             return Some(None);
         }
-        seen.bombers += 1;
         // The bomber whose bombs do most for its metal.
-        return Some(best_of(def, is_bomber, |d| d.firepower() / d.metal_cost().max(1.0)));
+        let bomber = plan::best_of(factory, is_bomber, |o, d| bombs(d) * o.better(def));
+        seen.bombers += bomber.is_some() as u32;
+        return Some(bomber);
     }
     if AA > 0.0 && seen.guns < seen.guns_wanted {
-        if let Some(kind) = best_of(def, is_gun, gun_worth) {
+        if let Some(gun) = plan::best_of(factory, is_gun, |o, d| gun_worth(d) * o.better(def)) {
             seen.guns += 1;
-            return Some(Some(kind));
+            return Some(Some(gun));
         }
     }
     None

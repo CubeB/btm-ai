@@ -2,7 +2,7 @@
 """Plays the mod over maps, seeds and seats, keeps every match, and compares runs match by match.
 
     python arena.py build NAME [KNOB=VALUE ...]   builds the mod with its knobs set, kept as a build called NAME
-    python arena.py run NAME [--mod A] [--vs B] [--knobs K=V,K=V] [--level L] [--maps "A;B"] [--seeds 1-12] [--jobs N] [--ticks N]
+    python arena.py run NAME [--mod A] [--vs B] [--knobs K=V,K=V] [--level L] [--maps "A;B"] [--seeds 1-12] [--jobs N] [--ticks N] [--also FOLDER]
     python arena.py cmp NAME NAME      the two runs' totals, the matches that changed, and a sign test
     python arena.py show NAME [MAP SEED SEAT]   the totals, or one match minute by minute
     python arena.py list               every kept run's totals
@@ -11,7 +11,8 @@
 `run` plays the mod against the game's own computer player, or with `--vs` against a second build (the mod in each seat
 in turn). `--mod` and `--vs` name a kept build; without `--mod` the source as it is, with the knobs of src/knob.rs that
 `--knobs` sets, is built and kept as the build NAME. The builds are copied into the run's directory first, so a build made
-while it runs changes nothing. `--level` and `--vs-level` are the mod's setting. A run is kept in results/NAME: the copies,
+while it runs changes nothing. `--level` and `--vs-level` are the mod's setting. `--also` is the folder of one more mod
+that each match has, as Factory Roulette. A run is kept in results/NAME: the copies,
 each match's log, and matches.tsv. A mod plays for every computer player, so a build is two mod folders, one for each
 seat (the knob PLAYERS), and the referee (referee/) prints what each player has.
 
@@ -182,6 +183,8 @@ def run(a):
         cmd += ["--mod-setting", f"1:level={a.level}", "--mod-dir", os.path.join(ROOT, "referee"), "--mod-setting", f"2:every={a.report}"]
         if vs:
             cmd += ["--mod-dir", os.path.join(vs, str(1 - seat)), "--mod-setting", f"3:level={a.vs_level}"]
+        for folder in a.also or []:
+            cmd += ["--mod-dir", os.path.abspath(folder)]
         with open(stem + ".log", "w", encoding="utf-8") as log:
             subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, CORE_NOPRES="1"), cwd=ROOT)
         shutil.rmtree(stem + ".out", ignore_errors=True)
@@ -375,6 +378,7 @@ def main():
     r.add_argument("--sides", help="the sides of slots 0 and 1, as ARM,CORE (both ARM without it)")
     r.add_argument("--set", action="append", help="a line of the scenario, as difficulty=2 (may be given more than once)")
     r.add_argument("--report", type=int, default=1800)
+    r.add_argument("--also", action="append", help="the folder of one more mod for each match (may be given more than once)")
     r.add_argument("--game")
     r.add_argument("--core")
     r.set_defaults(fn=run)
@@ -403,6 +407,7 @@ def main():
     g.add_argument("--sides", help="the sides of slots 0 and 1, as ARM,CORE (both ARM without it)")
     g.add_argument("--set", action="append", help="a line of the scenario, as difficulty=2 (may be given more than once)")
     g.add_argument("--report", type=int, default=1800)
+    g.add_argument("--also", action="append", help="as for run")
     g.add_argument("--game")
     g.add_argument("--core")
     g.set_defaults(fn=league)

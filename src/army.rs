@@ -155,7 +155,8 @@ pub(crate) fn is_fighter(def: Def) -> bool {
 /// this over its units, so forces are compared by the sums. Health left and firepower count alike.
 pub fn power(unit: Unit) -> f32 {
     let def = unit.def();
-    sqrt(def.max_health() as f32 * unit.health_percent() as f32 / 100.0 * def.steady_firepower())
+    let (attack, defence) = crate::roulette::marks_of(unit);
+    sqrt(def.max_health() as f32 * unit.health_percent() as f32 / 100.0 * def.steady_firepower() * attack * defence)
 }
 
 pub(crate) fn sqrt(x: f32) -> f32 {

@@ -119,12 +119,13 @@ fn gather(slot: u32, reach: i32) -> Field {
             }
             let def = unit.def();
             let armed = def.armed() && !unit.unfinished();
+            let (attack, defence) = crate::roulette::marks_of(unit);
             let foe = Foe {
                 unit,
                 pos: at,
-                health: unit.health().max(1) as f32,
+                health: unit.health().max(1) as f32 * defence,
                 worth: worth(def, unit),
-                firepower: if armed { def.steady_firepower() } else { 0.0 },
+                firepower: if armed { def.steady_firepower() * attack } else { 0.0 },
                 armed,
                 commander: def.is_commander(),
                 assigned: 0.0,
@@ -134,6 +135,11 @@ fn gather(slot: u32, reach: i32) -> Field {
         }
     }
     f
+}
+
+/// What one of the player's units deals, with the marks it may have (`roulette`).
+fn firepower(unit: Unit) -> f32 {
+    unit.def().steady_firepower() * crate::roulette::marks_of(unit).0
 }
 
 /// What it is worth firing at a foe for a unit of `firepower`: lower is better. None when the fire already given to it
@@ -156,12 +162,12 @@ fn focus(slot: u32, f: &Field) {
     // The fire of the units that keep their target is counted first, so that the others see it.
     for unit in me.units().filter(|u| army::is_fighter(u.def()) && !u.unfinished()) {
         if let Some(t) = unit.order_target() {
-            f.assign(t, unit.def().steady_firepower());
+            f.assign(t, firepower(unit));
         }
     }
     for unit in me.units().filter(|u| army::is_fighter(u.def()) && !u.unfinished()) {
         let def = unit.def();
-        let (reach, fp) = (def.steady_range() + MARGIN, def.steady_firepower());
+        let (reach, fp) = (def.steady_range() + MARGIN, firepower(unit));
         let at = place(unit);
         let current = unit.order_target();
         let mut best: Option<(f32, usize)> = None;

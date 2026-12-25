@@ -300,6 +300,10 @@ impl Player {
         Player(game() + L::Game::players + slot * L::Player::SIZE)
     }
 
+    pub fn slot(self) -> u32 {
+        (self.0 - game() - L::Game::players) / L::Player::SIZE
+    }
+
     /// Whether the slot holds a player that is still in the match.
     pub fn live(self) -> bool {
         r32(self.0 + L::Player::active) != 0
@@ -413,9 +417,15 @@ impl Unit {
         rf(self.0 + L::Unit::buildLeft) != 0.0
     }
 
-    /// Has no order.
+    /// Has no order. (Factory Roulette: a factory it has been spoken to in holds orders to wait while it has nothing to do.)
     pub fn idle(self) -> bool {
-        self.order().is_none()
+        self.order().is_none_or(|o| o.kind() == ORDER_WAIT && crate::roulette::on())
+    }
+
+    /// The orders in the unit's record, first to last: without those given in this pass.
+    pub fn queue(self) -> impl Iterator<Item = Order> {
+        let order = |offset: u32| Some(address(offset)).filter(|&at| at != 0).map(Order);
+        core::iter::successors(order(r32(self.0 + L::Unit::list)), move |o| order(r32(o.0 + L::Order::next)))
     }
 
     /// Has nothing to do: no order, or the idle order a unit holds between orders, or the order a new unit has to clear
@@ -511,6 +521,9 @@ impl Unit {
 /// The kind of a mobile builder's order to build (`MobileBuild`), and of the order to help build (`HelpBuild`).
 pub const ORDER_BUILD: u32 = 25;
 pub const ORDER_HELP: u32 = 23;
+/// The kind of a factory's order to build (`BuildingBuild`), and of the order to wait (`Wait`).
+pub const ORDER_FACTORY: u32 = 12;
+const ORDER_WAIT: u32 = 66;
 
 /// An order given in this pass. What a mod sends is done only when the call has ended, so the unit's record has the order
 /// it had before: the parts of a pass read this first, or a second one would give its own order to a unit that has one.
@@ -597,6 +610,15 @@ impl Order {
         self.given().map_or_else(|| r32(self.0 + L::Order::ticks) & 0xffff, |g| g.build)
     }
 
+    /// Of an order in a factory's record: the whole word that says what to build, and how many.
+    pub fn build_word(self) -> u32 {
+        r32(self.0 + L::Order::ticks)
+    }
+
+    pub fn count(self) -> i32 {
+        r32(self.0 + L::Order::radius) as i32
+    }
+
     /// Of an order to build: how many times the site was found blocked.
     pub fn tries(self) -> u32 {
         self.given().map_or_else(|| r32(self.0 + L::Order::progress), |_| 0)
@@ -636,6 +658,12 @@ impl Def {
 
     pub fn mobile(self) -> bool {
         r8(self.0 + L::UnitDef::mobile) != 0
+    }
+
+    /// Whether the type's name (`unitname`) is `side` and then `name`, whatever its case.
+    pub fn named(self, side: &[u8], name: &[u8]) -> bool {
+        let letter = |i: usize| r8(self.0 + L::UnitDef::unitname + i as u32) as u8;
+        side.iter().chain(name).enumerate().all(|(i, c)| letter(i).eq_ignore_ascii_case(c)) && letter(side.len() + name.len()) == 0
     }
 
     /// The types the unit can build: none for a unit that is no builder.
@@ -1149,15 +1177,15 @@ pub fn switch(unit: Unit, on: bool) {
 /// The kind a factory's order to build has in `GIVEN`: no kind of the game's, as nothing asks for it.
 const ORDER_QUEUED: u32 = 0xff;
 
-/// Adds one of a type to a factory's queue.
-pub fn queue_build(factory: Unit, kind: u32) {
+/// Adds so many of a type to a factory's queue, or takes them out with a number below 0.
+pub fn queue_build(factory: Unit, kind: u32, count: i32) {
     // The type goes by its name, 32 bytes.
-    let mut words = [ORDERS_QUEUE_BUILD, offset(factory.0) as i32, 1, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mut words = [ORDERS_QUEUE_BUILD, offset(factory.0) as i32, count, 0, 0, 0, 0, 0, 0, 0, 0];
     for (i, word) in words[3..].iter_mut().enumerate() {
         *word = r32(Def::of_kind(kind).0 + L::UnitDef::unitname + 4 * i as u32) as i32;
     }
     publish(&words);
-    tell_order(factory, ORDER_QUEUED, None, factory.cell(), [kind as i32, 1]);
+    tell_order(factory, ORDER_QUEUED, None, factory.cell(), [kind as i32, count]);
     if factory.idle() {
         give(factory, None, factory.cell(), ORDER_QUEUED, kind);
     }

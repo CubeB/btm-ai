@@ -22,6 +22,10 @@ In btm-lobby the host adds it to the room, and everyone gets it. From the folder
     btm-playtest --game DIR --mod-dir mod
     btm-playtest --game DIR --mod-dir mod --mod-setting 1:level=Normal
 
+**Factory Roulette.** With [Factory Roulette](https://github.com/HectorBailey/btm-factory-roulette) in the match too, the mod
+plays by its rules: it builds from its factories' slots only, pays for its rolls, and puts away or discards what it rolls (see
+"Factory Roulette" below). The two can be loaded in either order.
+
 **Levels.** The mod has one setting, `level`. A level is easier by what the player does, never by what it is given:
 
 | Level | What it does |
@@ -65,8 +69,9 @@ What a handler module may not do shaped the rest:
   stand (`Def::site_metal`) are written here, from btm's `specs/orders.md`, `specs/units.md` and `specs/map.md`.
 - **What it sends is done after the call.** So the orders given in a turn are remembered for the rest of it (`GIVEN` in
   `src/game.rs`): a unit that has just been given an order is not free for the next part of the turn.
-- **Its data and its stack share 32768 bytes.** `pack.py` refuses a build whose data leaves the stack less than 18 KB of them.
-  The most a turn used, over 27000 ticks on four maps at `Hard` and `Fair`, was 9708 bytes.
+- **Its data and its stack share 32768 bytes.** `pack.py` refuses a build whose data leaves the stack less than 17 KB of them.
+  The most a turn used, over 27000 ticks on four maps at `Hard` and `Fair`, was 9708 bytes, and with Factory Roulette 10448 (9000 ticks on
+  one map).
 - **A call has a budget of steps** (`fuel_budget` in `mod.json`), and a mod that runs out of it is dropped for the match. The
   costliest call is the survey of the map in a player's first turn: 15.8 million steps on Seven Islands (1278 by 1272 cells),
   the largest map tried. No later turn on that map or two others cost more than its survey; on the fourth, Gods of War, the
@@ -77,6 +82,50 @@ with btm's functions during matches, in the patched build: 890,000 orders on fiv
 difference. A match of 9000 ticks in which the mod's memory was put back to its first state before every call came out the same as
 one in which it was not. In a network match of 18000 ticks between two copies of btm on one PC, both had the same units, metal,
 energy and losses at every report.
+
+## Factory Roulette
+
+With that mod the factories of the two levels of each side (the hovercraft and seaplane platforms and the gantry are as they
+were) have no fixed list of units. All the factories of a type that a player has share up to five slots. They start with the
+construction unit and one plain unit; a Roll gives a random unit, with random marks, to put in a slot or discard, and a Buy
+opens the next slot and rolls once. The roulette asks nothing of a computer player and leaves the builds it queues alone, so
+before `src/roulette.rs` this mod went on building Flashes that nobody had rolled.
+
+**Talking to it.** The roulette's panel tells its match half what a player clicked by queueing, in a factory, an impossible
+number of the first unit on the type's list: `what << 6 | number`, where `what` is a slot (1 to 5, 6 for the construction unit),
+7 a roll, 8 a buy, 9 to keep and 10 to discard. The mod sends the same with `ORDERS_QUEUE_BUILD`, one to a factory in a tick. It
+reads what the slots hold, and the marks of each unit, from the roulette's store, which any mod of a match may read
+(`hooks.FindMod`, `hooks.Store`).
+
+**What it decides**, once a second for each type of factory it has:
+
+- **What was rolled** goes where the slots together are good for most, or is discarded when that is nowhere. What a unit is good
+  for is its worth (as below, "What the units are worth"), times what its marks do to its damage, rate of fire, armour and repair, for
+  its cost: Scrap costs 30% of the metal, and as much of the factory's time. Anti-air units count while the enemy has had aircraft,
+  and bombers for an aircraft plant. A construction unit is kept if it is better than the one there.
+- **Whether to roll or to buy a slot.** It works out how good the slots would be after a roll, as a mean over every unit, tier and
+  set of marks with their odds, and weighs the gain on the metal it will spend on units in the next five minutes against the price.
+  So it rolls more as its income grows and as its slots are worse, and stops when they are good. It buys a slot when a second kind
+  of unit is wanted beside the first, as an anti-air unit.
+- **What to build.** The slots' units, as it otherwise chooses among a factory's list.
+- **Which factory.** The one whose slots are, or are likely to be, the best for its price. That is a Kbot lab first, whose
+  plain unit fights (a Peewee, an A.K.), before a vehicle plant's scout; and then another of the type it has rolled for, as they
+  share the slots. An aircraft plant waits until 12 metal a second come in, since its bomber has to be rolled for.
+- **Strength.** The marks of its own units, and of the enemy units it knows of, count when it compares forces and picks targets.
+
+**When it does not know the version.** This is written for the roulette's 0.10.2 and 0.11.0, from what they do, and the numbers in
+`src/roulette.rs` are theirs. If the store has another size, holds something the mod cannot read, or a message is not answered within
+a second, the mod takes the message back and plays on as if the roulette were not there. A new version of the roulette is worth a
+look at `LISTS`, `CHANCE`, `LOW`, `HIGH` and the prices.
+
+**Measured** (2026-12-25). In two watched matches every unit made came from a slot; the players kept, replaced and discarded
+rolls, bought a second slot for an anti-air unit once the enemy flew, and rolled for their bomber. Without the roulette a match of
+9000 ticks was the same, report for report, as with the build before. **That rolling wins matches has not been shown.** Against the
+same build that never rolls (`KNOB_ROULETTE_HORIZON=0`, so it makes only the plain units it starts with), on eight maps in both seats,
+none of the 16 matches had ended after 30000 ticks, and by armed units and income the build that rolls stood slightly behind (0.453,
+where 0.5 is even). The knobs `ROULETTE_*` in `src/roulette.rs` are first guesses, not tuned. To play such a run:
+
+    python arena.py run NAME --mod A --vs B --also PATH      # PATH is the roulette's folder, factory-roulette/
 
 ## Comparing computer players
 

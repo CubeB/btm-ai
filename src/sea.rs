@@ -42,6 +42,8 @@
 //!
 //! The types are told apart by their definitions. Off unless built with `SEA`, and then nothing here does anything.
 
+use crate::roulette::{offers, Offer};
+
 use super::{best_of, distance, extractor_site_within, is_constructor, is_energy, owned, Want, PRODUCE_GATE, WORTH_LAW, WORTH_MADE};
 use crate::army::{self, World};
 use crate::game::{self, Cell, Def, Player, Unit};
@@ -239,6 +241,11 @@ fn seen() -> &'static mut Seen {
 /// A fighting ship: a unit that needs water under it and has a weapon.
 fn is_ship(def: Def) -> bool {
     def.mobile() && def.needs_water() && def.armed() && !def.is_builder()
+}
+
+/// Whether a type is one of the ships a player's shipyard is there for (`roulette`).
+pub fn sails(def: Def) -> bool {
+    ON && is_ship(def)
 }
 
 /// A shipyard: a factory on water that makes fighting ships.
@@ -672,24 +679,24 @@ pub fn pays(def: Def, metal: u32) -> bool {
 
 /// What an idle shipyard makes, if the factory is one: a construction ship while a deposit of the sea is free and
 /// the player has not its number of them, then the ship worth most for its metal, as the other factories choose.
-pub fn produce(factory: Unit, player: Player) -> Option<Option<u32>> {
+pub fn produce(factory: Unit, player: Player) -> Option<Option<Offer>> {
     let yard = factory.def();
     if !ON || !is_yard(yard) {
         return None;
     }
     let s = seen();
     if s.economy && s.builders < BUILDERS {
-        if let Some(kind) = best_of(factory, |d| is_constructor(d) && d.needs_water(), |_, d| -d.metal_cost()) {
+        if let Some(ship) = best_of(factory, |d| is_constructor(d) && d.needs_water(), |_, d| -d.metal_cost()) {
             // The cheapest extractor the construction ship builds, and whether there is a deposit for it.
             let mut extractor: Option<Def> = None;
-            for made in Def::of_kind(kind).builds().map(Def::of_kind).filter(|d| d.extracts_metal() && d.needs_water()) {
+            for made in ship.def().builds().map(Def::of_kind).filter(|d| d.extracts_metal() && d.needs_water()) {
                 if extractor.is_none_or(|e| made.metal_cost() < e.metal_cost()) {
                     extractor = Some(made);
                 }
             }
             if extractor.is_some_and(|e| extractor_site_within(e, factory, DEPOSITS, true, None, game::ticks()).0.is_some()) {
                 s.builders += 1;
-                return Some(Some(kind));
+                return Some(Some(ship));
             }
         }
     }
@@ -697,20 +704,23 @@ pub fn produce(factory: Unit, player: Player) -> Option<Option<u32>> {
     // each aircraft the enemy has had at once (`air::guns_wanted`). The commander has no anti-air tower to build, and
     // the factories of a player on an island make nothing that fires at aircraft.
     if s.boat != 0 && factory.kind() == s.yard && s.boats < crate::air::guns_wanted() {
-        s.boats += 1;
-        return Some(Some(s.boat));
+        // (Factory Roulette: only if it has been rolled.)
+        if let Some(boat) = offers(factory).find(|o| o.kind == s.boat) {
+            s.boats += 1;
+            return Some(Some(boat));
+        }
     }
     // Ships are made while there is metal to spare or more coming in than going out, as the other units are.
     if PRODUCE_GATE && player.metal() < 0.1 * player.metal_capacity() && player.metal_income() <= player.metal_usage() {
         return Some(None);
     }
     // Against ships that only a weapon for the water hits, the ships that have one, if the shipyard makes any.
-    let hunted = s.hunted && yard.builds().map(Def::of_kind).any(|d| is_ship(d) && ship_worth(d, true) > 0.0);
-    let top = yard.builds().map(Def::of_kind).filter(|&d| is_ship(d)).map(|d| ship_worth(d, hunted)).fold(0.0, f32::max);
+    let hunted = s.hunted && offers(factory).map(|o| o.def()).any(|d| is_ship(d) && ship_worth(d, true) > 0.0);
+    let top = offers(factory).map(|o| o.def()).filter(|&d| is_ship(d)).map(|d| ship_worth(d, hunted)).fold(0.0, f32::max);
     if top <= 0.0 {
         return Some(None);
     }
-    Some(best_of(factory, |d| is_ship(d) && ship_worth(d, hunted) >= WORTH_MADE * top, |kind, d| ship_worth(d, hunted) / (owned(kind) + 1) as f32))
+    Some(best_of(factory, |d| is_ship(d) && ship_worth(d, hunted) >= WORTH_MADE * top, |o, d| ship_worth(d, hunted) * o.better(yard) / (owned(o.kind) + 1) as f32))
 }
 
 /// A tower on water for a builder to build against the enemy's ships, and the place to build it around: the best the

@@ -135,11 +135,11 @@ impl<T: Copy> Table<T> {
 }
 
 /// The room of the values kept for the match, and of those kept for a player: the lists of `of_match` and `of_player`.
-const MATCH: usize = room(crate::terrain::KEPT) + room(crate::plan::sea::KEPT) + room(crate::sight::KEPT);
+const MATCH: usize = room(crate::terrain::KEPT) + room(crate::plan::sea::KEPT) + room(crate::sight::KEPT) + room(crate::roulette::KEPT);
 const PLAYER: usize = 8 + room(crate::KEPT) + room(crate::raid::KEPT) + room(crate::energy::KEPT) + room(crate::army::KEPT) + room(crate::audit::KEPT);
 
-fn of_match() -> [Kept; 3] {
-    [crate::terrain::kept(), crate::plan::sea::kept(), crate::sight::kept()]
+fn of_match() -> [Kept; 4] {
+    [crate::terrain::kept(), crate::plan::sea::kept(), crate::sight::kept(), crate::roulette::kept()]
 }
 
 fn of_player() -> [Kept; 5] {
@@ -153,7 +153,8 @@ const AREAS_AT: usize = PLAYERS_AT + 10 * PLAYER;
 const SEAS_AT: usize = AREAS_AT + BLOCKS;
 const WAYS_AT: usize = SEAS_AT + 2 * BLOCKS;
 const CONTACTS_AT: usize = WAYS_AT + BLOCKS / 2;
-const EYES_AT: usize = CONTACTS_AT + crate::sight::CONTACTS * size_of::<crate::sight::Contact>();
+const KINDS_AT: usize = CONTACTS_AT + crate::sight::CONTACTS * size_of::<crate::sight::Contact>();
+const EYES_AT: usize = room(KINDS_AT + 2 * crate::roulette::KINDS);
 const FOES_AT: usize = room(EYES_AT + crate::sight::EYES * size_of::<crate::sight::Eye>());
 const THREATS_AT: usize = room(FOES_AT + crate::fight::FOES * size_of::<crate::fight::Foe>());
 const GIVEN_AT: usize = room(THREATS_AT + crate::raid::THREATS * size_of::<crate::raid::Threat>());
@@ -166,6 +167,7 @@ pub const AREAS: Table<u8> = Table::new(AREAS_AT, BLOCKS);
 pub const SEAS: Table<u16> = Table::new(SEAS_AT, BLOCKS);
 pub const WAYS: Table<u8> = Table::new(WAYS_AT, BLOCKS / 2);
 pub const CONTACTS: Table<crate::sight::Contact> = Table::new(CONTACTS_AT, crate::sight::CONTACTS);
+pub const KINDS: Table<u16> = Table::new(KINDS_AT, crate::roulette::KINDS);
 
 // Tables of the pass in hand. They keep nothing: they are here because the window (`WINDOW`) has no room for them.
 pub const EYES: Table<crate::sight::Eye> = Table::new(EYES_AT, crate::sight::EYES);
@@ -176,7 +178,7 @@ pub const GIVEN: Table<crate::game::Given> = Table::new(GIVEN_AT, crate::game::O
 /// The mod's window: its data, and then its stack, which begins at the window's end in every call.
 const WINDOW: u32 = 32768;
 /// The most the data may take of it: `pack.py` checks it.
-const DATA: u32 = 14336;
+const DATA: u32 = 15360;
 
 /// The window's part that is the stack's.
 fn stack() -> (u32, u32) {

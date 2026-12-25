@@ -19,6 +19,7 @@ mod knob;
 mod level;
 mod plan;
 mod raid;
+mod roulette;
 mod sight;
 mod terrain;
 
@@ -65,6 +66,7 @@ fn forget_match() {
     terrain::forget();
     plan::sea::forget();
     sight::forget_all();
+    roulette::forget();
 }
 
 fn forget_player() {
@@ -79,6 +81,7 @@ fn forget_player() {
 /// Forgets what an earlier call left in the window.
 fn begin() {
     level::begin();
+    roulette::begin();
     game::begin();
     audit::clear();
     sight::begin();

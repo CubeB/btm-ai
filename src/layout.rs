@@ -58,8 +58,10 @@ pub mod Order {
     pub const target: u32 = 22;
     pub const pos: u32 = 34;
     pub const ticks: u32 = 54;
+    pub const radius: u32 = 58;
     pub const progress: u32 = 62;
     pub const flags_42: u32 = 66;
+    pub const next: u32 = 74;
 }
 
 pub mod PassMap {
