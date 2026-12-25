@@ -15,9 +15,9 @@ It is not written to a behavioural spec and reproduces nothing of the original g
 
 ## Playing with it
 
-It needs a btm with the hook `AllowComputerPlay` (hooks version 1.12, merged on 2026-12-25). `mod/` is the mod: a folder with
-`mod.json`, its page `README.md`, and `ai_plus.wasm`, which is not kept in this repository: build it first (below). Everyone in a
-match needs the same build, as with any match mod.
+It needs btm 0.4.0 or later, which has the hook `AllowComputerPlay`; 0.3.1 refuses it. `mod/` is the mod: a folder with
+`mod.json`, its page `README.md`, and the built `ai_plus.wasm`. Everyone in a match needs the same build, as with any match mod.
+In btm-lobby the host adds it to the room, and everyone gets it. From the folder:
 
     btm-playtest --game DIR --mod-dir mod
     btm-playtest --game DIR --mod-dir mod --mod-setting 1:level=Normal

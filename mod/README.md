@@ -24,7 +24,6 @@ On Easy, Normal and Hard it knows where your units are without having seen them,
 
 ## Needs
 
-A version of btm with the hook `AllowComputerPlay` (merged on 2026-12-25, after v0.3.1). In a multiplayer match everyone needs
-the mod.
+btm 0.4.0 or later. In a multiplayer match everyone needs the mod; the lobby gets it for them.
 
 Source: https://github.com/CubeB/btm-ai
