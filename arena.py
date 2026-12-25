@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """Plays the mod over maps, seeds and seats, keeps every match, and compares runs match by match.
 
-    python ai_plus/arena.py build NAME [KNOB=VALUE ...]   builds the mod with its knobs set, kept as a build called NAME
-    python ai_plus/arena.py run NAME [--mod A] [--vs B] [--knobs K=V,K=V] [--maps "A;B"] [--seeds 1-12] [--jobs N] [--ticks N]
-    python ai_plus/arena.py cmp NAME NAME      the two runs' totals, the matches that changed, and a sign test
-    python ai_plus/arena.py show NAME [MAP SEED SEAT]   the totals, or one match minute by minute
-    python ai_plus/arena.py list               every kept run's totals
-    python ai_plus/arena.py league NAME --mod A [--against B,C,ai]   the build against each of a list of opponents
+    python arena.py build NAME [KNOB=VALUE ...]   builds the mod with its knobs set, kept as a build called NAME
+    python arena.py run NAME [--mod A] [--vs B] [--knobs K=V,K=V] [--level L] [--maps "A;B"] [--seeds 1-12] [--jobs N] [--ticks N]
+    python arena.py cmp NAME NAME      the two runs' totals, the matches that changed, and a sign test
+    python arena.py show NAME [MAP SEED SEAT]   the totals, or one match minute by minute
+    python arena.py list               every kept run's totals
+    python arena.py league NAME --mod A [--against B,C,ai]   the build against each of a list of opponents
 
-`run` plays the mod against the game's own computer player, or with `--vs` against a second mod (the mod in each seat
-in turn). `--mod` and `--vs` name a file or a kept build; `--knobs` builds the mod first, with the knobs of
-src/knob.rs set, as the build NAME. The modules are copied into the run's directory first, so a build made while it runs changes nothing. A run
-is kept in ai_plus/results/NAME: the copies, each match's log, and matches.tsv.
+`run` plays the mod against the game's own computer player, or with `--vs` against a second build (the mod in each seat
+in turn). `--mod` and `--vs` name a kept build; without `--mod` the source as it is, with the knobs of src/knob.rs that
+`--knobs` sets, is built and kept as the build NAME. The builds are copied into the run's directory first, so a build made
+while it runs changes nothing. `--level` and `--vs-level` are the mod's setting. A run is kept in results/NAME: the copies,
+each match's log, and matches.tsv. A mod plays for every computer player, so a build is two mod folders, one for each
+seat (the knob PLAYERS), and the referee (referee/) prints what each player has.
 
-The game's directory is `--game` or TA_GAME. The core is core/target-jit/release/core when it is there (built with
-`--features jit --target-dir core/target-jit`), else core/target/release/core, or `--core`.
+BTM is a checkout of ozgb/btm with the match runner built: `cd core && cargo build --release --locked --features mods --bin core`,
+or `--core` names the runner. The game's directory is `--game` or TA_GAME.
 """
 import argparse
 import math
@@ -25,8 +27,8 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-RESULTS = os.path.join(ROOT, "ai_plus", "results")
+ROOT = os.path.dirname(os.path.abspath(__file__))
+RESULTS = os.path.join(ROOT, "results")
 # Land maps on which two players' ground units meet inside a match (found by playing every map the game has).
 MAPS = (
     "Painted Desert;Red Hot Lava;Greenhaven;Ashap Plateau;Dark Side;Fox Holes;Full Moon;Kill the Middle;King of the Hill;"
@@ -36,17 +38,19 @@ MAPS = (
 MARKS = (5400, 10800, 18000)
 # The metal made in the last `LATE` ticks of a match (3 minutes) is its income at the end.
 LATE = 5400
+LEVELS = ("Easy", "Normal", "Fair", "Hard")
 FIELDS = ["map", "seed", "seat", "result", "end", "left", "their_left", "lost", "their_lost", "first_armed", "armed_end", "their_armed_end", "late_metal", "their_late_metal"] + [
     f"{what}{m // 1800}" for m in MARKS for what in ("metal", "armed", "their_metal", "their_armed")
 ]
 
 
 def find_core():
-    for path in ("core/target-jit/release/core", "core/target/release/core"):
-        for ext in ("", ".exe"):
-            if os.path.exists(os.path.join(ROOT, path + ext)):
-                return os.path.join(ROOT, path + ext)
-    sys.exit("no core: build it from the repository's root")
+    btm = os.environ.get("BTM") or sys.exit("name the match runner with --core, or a btm checkout with BTM")
+    for ext in ("", ".exe"):
+        path = os.path.join(btm, "core", "target", "release", "core" + ext)
+        if os.path.exists(path):
+            return os.path.abspath(path)
+    sys.exit(f"no match runner in {btm}: cd core && cargo build --release --locked --features mods --bin core")
 
 
 def seeds_of(text):
@@ -61,7 +65,7 @@ def seeds_of(text):
 
 
 PLAYER = re.compile(
-    r"report tick (\d+) player (\d+) (\w+) units (\d+) armed (\d+) metal \S+ \S+ energy \S+ \S+ made_metal (\d+) made_energy (\d+) kills (\d+) losses (\d+)"
+    r"Referee: tick \d+: report tick (\d+) player (\d+) units (\d+) armed (\d+) metal \S+ \S+ energy \S+ \S+ made_metal (\d+) made_energy (\d+) kills (\d+) losses (\d+)"
 )
 
 
@@ -74,7 +78,7 @@ def read_match(log, seat, cap):
             m = PLAYER.match(line)
             if m:
                 tick, slot = int(m[1]), int(m[2])
-                rows.setdefault(tick, {})[slot] = dict(units=int(m[4]), armed=int(m[5]), metal=int(m[6]), losses=int(m[9]))
+                rows.setdefault(tick, {})[slot] = dict(units=int(m[3]), armed=int(m[4]), metal=int(m[5]), losses=int(m[8]))
             elif line.startswith("testmode: game over at tick"):
                 end, over = int(line.split()[-1]), True
             elif line.startswith("testmode: reached tick"):
@@ -115,33 +119,33 @@ BUILDS = os.path.join(RESULTS, "builds")
 
 
 def build(name, knobs):
-    """Builds the mod with the knobs set and keeps it as the build `name`."""
+    """Builds the mod with the knobs set and keeps it as the build `name`: a mod folder for each seat."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("KNOB_")}
     for knob in knobs:
         key, _, value = knob.partition("=")
         env["KNOB_" + key] = value
-    done = subprocess.run(["sh", os.path.join(ROOT, "ai_plus", "build.sh")], env=env, capture_output=True, text=True)
-    if done.returncode != 0:
-        sys.exit(done.stdout + done.stderr)
-    os.makedirs(BUILDS, exist_ok=True)
-    kept = os.path.join(BUILDS, name + ".wasm")
-    shutil.copy(os.path.join(ROOT, "ai_plus", "ai_plus.wasm"), kept)
-    with open(os.path.join(BUILDS, name + ".txt"), "w", encoding="utf-8", newline="\n") as f:
+    kept = os.path.join(BUILDS, name)
+    shutil.rmtree(kept, ignore_errors=True)
+    for seat in (0, 1):
+        env["KNOB_PLAYERS"] = str(1 << seat)
+        folder = os.path.relpath(os.path.join(kept, str(seat)), ROOT).replace(os.sep, "/")
+        done = subprocess.run(["sh", "build.sh", folder], env=env, capture_output=True, text=True, cwd=ROOT)
+        if done.returncode != 0:
+            sys.exit(done.stdout + done.stderr)
+    with open(os.path.join(kept, "knobs.txt"), "w", encoding="utf-8", newline="\n") as f:
         f.write(" ".join(knobs) + "\n")
     return kept
 
 
-def module(name):
-    """A module by its file's path or as a kept build."""
-    for path in (os.path.join(BUILDS, name + ".wasm"), os.path.join(ROOT, name), name):
-        if os.path.isfile(path):
-            return path
-    sys.exit(f"no module {name}")
+def kept_build(name):
+    path = os.path.join(BUILDS, name)
+    return path if os.path.isdir(path) else sys.exit(f"no build {name}")
 
 
 def run(a):
-    if a.knobs is not None:
-        a.mod = build(a.name, [k for k in a.knobs.split(",") if k])
+    if a.mod is None:
+        a.mod = a.name
+        build(a.name, [k for k in (a.knobs or "").split(",") if k])
     game = a.game or os.environ.get("TA_GAME")
     if not game:
         sys.exit("name the game's directory with --game or TA_GAME")
@@ -150,9 +154,9 @@ def run(a):
     if os.path.exists(out):
         shutil.rmtree(out)
     os.makedirs(os.path.join(out, "logs"))
-    mod = shutil.copy(module(a.mod), os.path.join(out, "mod.wasm"))
-    vs = shutil.copy(module(a.vs), os.path.join(out, "vs.wasm")) if a.vs else None
-    with open(os.path.join(ROOT, "ai_plus", "scenarios", "duel.txt"), encoding="utf-8") as f:
+    mod = shutil.copytree(kept_build(a.mod), os.path.join(out, "mod"))
+    vs = shutil.copytree(kept_build(a.vs), os.path.join(out, "vs")) if a.vs else None
+    with open(os.path.join(ROOT, "scenarios", "duel.txt"), encoding="utf-8") as f:
         scenario = f.read()
     matches = []
     for map_name in a.maps.split(";"):
@@ -174,9 +178,10 @@ def run(a):
                 text = re.sub(rf"(?m)^player{slot}\.side .*", f"player{slot}.side {side}", text)
         with open(stem + ".txt", "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
-        cmd = [core, "play", "--game", game, stem + ".txt", "--out", stem + ".out", "--ai-mod", mod, "--ai-mod-players", str(seat), "--report", str(a.report)]
+        cmd = [core, "play", "--game", game, stem + ".txt", "--out", stem + ".out", "--mod-dir", os.path.join(mod, str(seat))]
+        cmd += ["--mod-setting", f"1:level={a.level}", "--mod-dir", os.path.join(ROOT, "referee"), "--mod-setting", f"2:every={a.report}"]
         if vs:
-            cmd += ["--ai-mod2", vs, "--ai-mod2-players", str(1 - seat)]
+            cmd += ["--mod-dir", os.path.join(vs, str(1 - seat)), "--mod-setting", f"3:level={a.vs_level}"]
         with open(stem + ".log", "w", encoding="utf-8") as log:
             subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, CORE_NOPRES="1"), cwd=ROOT)
         shutil.rmtree(stem + ".out", ignore_errors=True)
@@ -191,7 +196,7 @@ def run(a):
         for row in rows:
             f.write("\t".join(str(row.get(k, "")) for k in FIELDS) + "\n")
     with open(os.path.join(out, "about.txt"), "w", encoding="utf-8", newline="\n") as f:
-        f.write(f"mod {a.mod}\nvs {a.vs or 'ai'}\nticks {a.ticks}\n")
+        f.write(f"mod {a.mod} {a.level}\nvs {f'{a.vs} {a.vs_level}' if a.vs else 'ai'}\nticks {a.ticks}\n")
     print(totals(a.name, rows))
     return rows
 
@@ -204,10 +209,13 @@ def league(a):
     else:
         with open(os.path.join(RESULTS, "league.txt"), encoding="utf-8") as f:
             opponents = [line.split()[0] for line in f if line.strip() and not line.startswith("#")]
+    if a.mod is None:
+        a.mod = a.name
+        build(a.name, [])
     lines = []
     for opponent in opponents:
         b = argparse.Namespace(**vars(a))
-        b.name, b.vs, b.knobs = f"{a.name}@{opponent}", (None if opponent == "ai" else opponent), None
+        b.name, b.vs = f"{a.name}@{opponent}", (None if opponent == "ai" else opponent)
         with open(os.devnull, "w") as quiet:
             keep, sys.stdout = sys.stdout, quiet
             try:
@@ -336,8 +344,9 @@ def show(a):
     log = os.path.join(RESULTS, a.name, "logs", f"{map_name.replace(' ', '_')}.{seed}.{seat}.log")
     with open(log, encoding="utf-8", errors="replace") as f:
         for line in f:
-            if line.startswith("report") and (" has " not in line or a.units):
-                print(line.rstrip()[7:])
+            said = re.match(r"Referee: tick \d+: report (.*)", line)
+            if said:
+                print(said[1])
             elif line.startswith("testmode"):
                 print(line.rstrip())
 
@@ -354,9 +363,11 @@ def main():
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
     r.add_argument("name")
-    r.add_argument("--mod", default="ai_plus/ai_plus.wasm")
+    r.add_argument("--mod", default=None)
     r.add_argument("--vs")
     r.add_argument("--knobs")
+    r.add_argument("--level", default="Hard", choices=LEVELS)
+    r.add_argument("--vs-level", default="Hard", choices=LEVELS)
     r.add_argument("--maps", default=MAPS)
     r.add_argument("--seeds", default="1-2")
     r.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))
@@ -378,12 +389,13 @@ def main():
     s = sub.add_parser("show")
     s.add_argument("name")
     s.add_argument("match", nargs="*")
-    s.add_argument("--units", action="store_true")
     s.set_defaults(fn=show)
     g = sub.add_parser("league")
     g.add_argument("name")
-    g.add_argument("--mod", default="ai_plus/ai_plus.wasm")
+    g.add_argument("--mod", default=None)
     g.add_argument("--against")
+    g.add_argument("--level", default="Hard", choices=LEVELS)
+    g.add_argument("--vs-level", default="Hard", choices=LEVELS)
     g.add_argument("--maps", default=MAPS)
     g.add_argument("--seeds", default="1")
     g.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 4) - 2))

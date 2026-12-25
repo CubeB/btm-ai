@@ -249,6 +249,18 @@ const HELD: usize = 16;
 static mut HELD_AT: [(Cell, Cell); HELD] = [(NOWHERE, NOWHERE); HELD];
 static mut HELD_COUNT: usize = 0;
 
+/// Forgets what a pass before this one left in the window: the tables of the pass in hand.
+pub fn begin() {
+    // SAFETY: the module runs on one thread, and nothing holds a reference to a table between two calls.
+    unsafe {
+        HELD_COUNT = 0;
+        TAKEN_COUNT = 0;
+        OWNED = [0; KINDS];
+    }
+    sea::begin();
+    tier::begin();
+}
+
 fn held() -> &'static [(Cell, Cell)] {
     // SAFETY: the module runs on one thread, and the table is written only by `census`, which has returned.
     unsafe { &(&*(&raw const HELD_AT))[..HELD_COUNT] }
@@ -419,9 +431,8 @@ const OPENING_ENERGY: u32 = knob!("OPENING_ENERGY", 2) as u32;
 const ENERGY_LEAD: u32 = knob!("ENERGY_LEAD", 1) as u32;
 /// More factories are built while metal piles up, to this many.
 const FACTORIES: u32 = knob!("FACTORIES", 5) as u32;
-/// The gun towers of a base: this many for each factory, and no more than `TOWERS_MOST`.
+/// The gun towers of a base: this many for each factory, and no more than `Level::towers`.
 const TOWERS_EACH: u32 = knob!("TOWERS_EACH", 1) as u32;
-const TOWERS_MOST: u32 = knob!("TOWERS_MOST", 4) as u32;
 /// Metal makers are built while energy is to spare, to this many.
 const MAKERS: u32 = knob!("MAKERS", 4) as u32;
 /// The energy that must be coming in beyond what is used before a metal maker is built.
@@ -546,7 +557,7 @@ fn wants(player: Player, c: &Census, memory: &Memory, now: u32) -> [Option<Want>
     if energy_short && player.energy() < 0.5 * player.energy_capacity() && energy <= extractors + ENERGY_LEAD {
         add(Want::Energy);
     }
-    if towers < (TOWERS_EACH * c.factories).min(TOWERS_MOST) && player.metal() >= 0.15 * player.metal_capacity() {
+    if towers < (TOWERS_EACH * c.factories).min(crate::level::level().towers) && player.metal() >= 0.15 * player.metal_capacity() {
         add(Want::Tower);
     }
     // Another factory while metal piles up, or (`FACTORY_INCOME`) when more metal comes in than the factories can use.
@@ -1379,11 +1390,6 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     }
     if audit::ON {
         audit::end();
-    }
-    // The energy account: the second that was last settled, and what this pass wanted.
-    if crate::energy_audit::ON {
-        let wanted = wants(player, &c, memory, now).map(|w| w.map_or(0, audit::class_of));
-        crate::energy_audit::pass(slot, player, wanted, memory.makers_on, now);
     }
     // Second tier: its account of the metal, and work for the advanced constructor.
     if tier::ON {

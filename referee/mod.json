@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "name": "Referee",
+  "version": "1.0",
+  "description": "Prints what each player has, has made and has lost, for comparing computer players. It changes nothing.",
+  "requires": {"hooks": 1, "lua": 1},
+  "parts": [{"kind": "lua", "name": "referee.lua"}],
+  "hooks": [{"hook": "GameFrame", "part": "referee.lua"}, {"hook": "MatchEnded", "part": "referee.lua"}],
+  "settings": [
+    {"name": "every", "type": "int", "default": 1800, "min": 1, "max": 1000000},
+    {"name": "units", "type": "bool", "default": false},
+    {"name": "defs", "type": "bool", "default": false}
+  ]
+}

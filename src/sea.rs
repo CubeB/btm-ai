@@ -226,6 +226,11 @@ const NO_SEEN: Seen = Seen {
 };
 static mut SEEN: Seen = NO_SEEN;
 
+/// Forgets what a pass before this one left in the window.
+pub fn begin() {
+    *seen() = NO_SEEN;
+}
+
 fn seen() -> &'static mut Seen {
     // SAFETY: the module runs on one thread, and no two of these references are held at once.
     unsafe { &mut *(&raw mut SEEN) }
@@ -284,19 +289,30 @@ fn span(a: Cell, b: Cell) -> i32 {
 }
 
 /// Whether the seas have been surveyed, and whether from the game's own pass map.
-static mut SURVEYED: bool = false;
-static mut MAPPED: bool = false;
+static mut SURVEYED: [bool; 2] = [false; 2];
+
+pub const KEPT: usize = 2;
+
+pub fn kept() -> crate::keep::Kept {
+    crate::keep::Kept::of(&raw mut SURVEYED)
+}
+
+/// A new match: the seas have not been surveyed.
+pub fn forget() {
+    // SAFETY: the module runs on one thread.
+    unsafe { SURVEYED = [false; 2] }
+}
 
 /// Surveys the seas, once the land has been surveyed: each block of a sea gets the sea's number, in the table the
 /// land's survey has no more use for (`terrain::spare`), and every other block 0.
 fn survey() {
     let block = terrain::block_side();
     // SAFETY: the module runs on one thread.
-    if block == 0 || unsafe { SURVEYED } {
+    if block == 0 || unsafe { SURVEYED[0] } {
         return;
     }
     // SAFETY: as above.
-    unsafe { SURVEYED = true };
+    unsafe { SURVEYED[0] = true };
     let table = terrain::spare();
     table.fill(0);
     // The shallowest water a fighting ship of the game can be in, and of the ships that go there the widest.
@@ -320,26 +336,28 @@ fn survey() {
                 None => row.ground(x).1 <= level - draught,
             };
             if open {
-                table[by * terrain::SIDE + bx] = (by * terrain::SIDE + bx + 1) as u16;
+                table.set(by * terrain::SIDE + bx, (by * terrain::SIDE + bx + 1) as u16);
             }
         }
     }
     // SAFETY: the module runs on one thread.
-    unsafe { MAPPED = pass.is_some() };
+    unsafe { SURVEYED[1] = pass.is_some() };
     // Blocks that touch are one sea: each takes the least number beside it, forwards and backwards over the map,
     // until none changes. The rounds have a limit; a sea so winding that it is not done by then is left in parts.
     let cells = h * terrain::SIDE;
     for _ in 0..64 {
         let mut changed = false;
         for at in (0..cells).chain((0..cells).rev()) {
-            if table[at] == 0 {
+            let mut sea = table.get(at);
+            if sea == 0 {
                 continue;
             }
             let (left, right) = (at % terrain::SIDE > 0, at % terrain::SIDE + 1 < terrain::SIDE);
             let beside = [(left, at.wrapping_sub(1)), (right, at + 1), (at >= terrain::SIDE, at.wrapping_sub(terrain::SIDE)), (at + terrain::SIDE < cells, at + terrain::SIDE)];
             for (there, to) in beside {
-                if there && table[to] != 0 && table[to] < table[at] {
-                    table[at] = table[to];
+                if there && table.get(to) != 0 && table.get(to) < sea {
+                    sea = table.get(to);
+                    table.set(at, sea);
                     changed = true;
                 }
             }
@@ -360,7 +378,7 @@ fn sea_at(cell: Cell) -> u16 {
     if bx >= terrain::SIDE || by >= terrain::SIDE {
         return 0;
     }
-    terrain::spare()[by * terrain::SIDE + bx]
+    terrain::spare().get(by * terrain::SIDE + bx)
 }
 
 /// The open water of a sea nearest a place and no farther from it than `reach` cells: the middle of a block that has
@@ -379,7 +397,7 @@ fn shore(sea: u16, at: Cell, reach: i32, threats: &[(Cell, i32)]) -> Option<(Cel
     for by in y0..=y1 {
         for bx in x0..=x1 {
             let i = by as usize * terrain::SIDE + bx as usize;
-            if table[i] != sea {
+            if table.get(i) != sea {
                 continue;
             }
             let middle = Cell { x: bx * block + block / 2, y: by * block + block / 2 };
@@ -387,7 +405,7 @@ fn shore(sea: u16, at: Cell, reach: i32, threats: &[(Cell, i32)]) -> Option<(Cel
             if far > reach * reach || best.is_some_and(|(b, _)| far >= b) {
                 continue;
             }
-            let open = table[i - 1] == sea && table[i + 1] == sea && table[i - terrain::SIDE] == sea && table[i + terrain::SIDE] == sea;
+            let open = [i - 1, i + 1, i - terrain::SIDE, i + terrain::SIDE].into_iter().all(|i| table.get(i) == sea);
             if open && !threats.iter().any(|&(threat, within)| span(threat, middle) <= within) {
                 best = Some((far, middle));
             }
@@ -423,7 +441,7 @@ fn settle(memory: &mut Memory, kind: u32, home: Cell) {
         }
     }
     let table = terrain::spare();
-    let blocks = |sea: u16| table.iter().filter(|&&s| s == sea).count();
+    let blocks = |sea: u16| table.iter().filter(|&s| s == sea).count();
     // The first of the largest: the nearest of them.
     let mut best: Option<(usize, u16, Cell)> = None;
     for &(sea, at) in &found[..count] {
@@ -908,7 +926,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     }
 }
 
-/// With `SEA_TRACE`, the sea arm's numbers in the debug words (`core play --report`), after the army's pass:
+/// With `SEA_TRACE`, the sea arm's numbers in the debug words (`game::tell`), after the army's pass:
 /// - 9: the player builds on water + 2 x it builds ships + 4 x the land has been found split + 8 x an enemy ship was
 ///   near + 16 x the fleet has left + 32 x the seas are from the game's pass map, and 100 x the reach of its best
 ///   ship's gun in cells;
@@ -922,7 +940,7 @@ pub fn trace(memory: &Memory, world: &World) {
     }
     let s = seen();
     // SAFETY: the module runs on one thread.
-    let mapped = unsafe { MAPPED };
+    let mapped = unsafe { SURVEYED[1] };
     game::mark(9, s.economy as i32 + 2 * s.navy as i32 + 4 * s.split as i32 + 8 * s.threat as i32 + 16 * memory.attacking as i32 + 32 * mapped as i32 + 100 * memory.reach as i32);
     game::mark(10, memory.dock.map_or(-1, |dock| distance(dock, world.home) + 1000 * memory.sea as i32));
     game::mark(11, memory.kills as i32);

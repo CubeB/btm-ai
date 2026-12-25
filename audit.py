@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """The builders' account, added up: reads the logs of matches played by a build with the knob AUDIT on and
-reported every pass (core play ... --report 30), and prints for each player where its commander's and its first
+written every pass, and prints for each player where its commander's and its first
 two constructors' time went, what they were ordered to build and how each order came out, and what the searches
 for an extractor's site found. The numbers are those of src/audit.rs.
 
-    KNOB_AUDIT=1 sh ai_plus/build.sh
-    core play --game DIR SCENARIO.txt --out OUT --ai-mod ai_plus/ai_plus.wasm --ai-mod-players 0 \
-        --ai-mod2 ai_plus/ai_plus.wasm --ai-mod2-players 1 --report 30 2> LOG
-    python3 ai_plus/audit.py LOG [LOG ...]          # --orders lists every order
-    python3 ai_plus/audit.py --sum LOG [LOG ...]    # one row a player and one for all: what a knob is judged by
+    python arena.py run NAME --knobs AUDIT=1 --report 30 [--maps "A;B"]     # plays the matches
+    python audit.py results/NAME/logs/*.log          # --orders lists every order
+    python audit.py --sum results/NAME/logs/*.log    # one row a player and one for all: what a knob is judged by
 """
 import collections
 import re
@@ -56,13 +54,13 @@ def read(path):
     """The passes of each player of a log: {label: [(tick, words)]}, and its report lines {label: {tick: line}}."""
     passes, lines = collections.defaultdict(list), collections.defaultdict(dict)
     for line in open(path, encoding="utf-8", errors="replace"):
-        m = re.match(r"report tick (\d+) (mod2?) debug (.*)", line)
+        m = re.match(r"AI Plus: tick \d+: report tick (\d+) player (\d+) debug (.*) stack \d+", line)
         if m:
             passes[m.group(2)].append((int(m.group(1)), [int(x) for x in m.group(3).split()]))
             continue
-        m = re.match(r"report tick (\d+) player (\d+) (mod2?) units .* metal (\d+) \+([\d.]+) energy (\d+) \+([\d.]+) made_metal (\d+)", line)
+        m = re.match(r"Referee: tick \d+: report tick (\d+) player (\d+) units .* metal (\d+) \+([\d.]+) energy (\d+) \+([\d.]+) made_metal (\d+)", line)
         if m:
-            lines[m.group(3)][int(m.group(1))] = {"metal": int(m.group(4)), "income": float(m.group(5)), "energy": int(m.group(6)), "made": int(m.group(8))}
+            lines[m.group(2)][int(m.group(1))] = {"metal": int(m.group(3)), "income": float(m.group(4)), "energy": int(m.group(5)), "made": int(m.group(7))}
     return passes, lines
 
 

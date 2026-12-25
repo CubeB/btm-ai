@@ -1,5 +1,5 @@
-//! Energy where the energy account (`energy_audit.rs`) found it lost or mistimed. Every rule here is behind a knob
-//! that is off, and none of them puts an energy building before an extractor or stops a ground factory: more energy
+//! Energy where the energy account (`README.md`, "Where the energy goes") found it lost or mistimed. Every rule here is
+//! behind a knob that is off, and none of them puts an energy building before an extractor or stops a ground factory: more energy
 //! sooner, as a rule for every builder, lost in the arena each time it was tried (`ENERGY_RESERVE`, `ENERGY_KEEP`).
 //!
 //! What the account found and what each rule did is in `README.md`, "Where the energy goes". In short: the store
@@ -76,13 +76,23 @@ struct Seen {
 }
 
 const UNSEEN: Seen = Seen { have: 0.0, need: 0.0, waiting: 0.0, share: 0.0, held: 0.0, tick: 0 };
-static mut SEEN: [Seen; 10] = [UNSEEN; 10];
-/// The player the pass in hand is for.
-static mut SLOT: usize = 0;
+/// Of the player of the pass in hand.
+static mut SEEN: Seen = UNSEEN;
+
+pub const KEPT: usize = size_of::<Seen>();
+
+pub fn kept() -> crate::keep::Kept {
+    crate::keep::Kept::of(&raw mut SEEN)
+}
+
+/// A new match.
+pub fn forget() {
+    *seen() = UNSEEN;
+}
 
 fn seen() -> &'static mut Seen {
     // SAFETY: the module runs on one thread, and no two of these references are held at once.
-    unsafe { &mut (*(&raw mut SEEN))[SLOT] }
+    unsafe { &mut *(&raw mut SEEN) }
 }
 
 /// The energy a second a builder or a factory asks for while it builds one of a type.
@@ -108,8 +118,6 @@ pub fn look(slot: u32, now: u32) {
     if AHEAD == 0.0 && BOMBER_SPARE == 0.0 {
         return;
     }
-    // SAFETY: the module runs on one thread.
-    unsafe { SLOT = slot as usize % 10 };
     let player = Player::of_slot(slot);
     // What the finished units make now and as they are rated, and what the energy buildings on their way will.
     let (mut made, mut rated, mut coming) = (0.0f32, 0.0f32, 0.0f32);
