@@ -720,10 +720,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             // With real waves (`wave::WAVE_ODDS`) they follow only as a wave of their own, as strong as the first had to be.
             if wave::WAVE_ODDS > 0.0 {
                 let odds = fresh >= wave::WAVE_ODDS * wave::guarded(slot, cell(target));
-                joining = !memory.striking && (odds || full) && (all - wave >= WAVE_SIZE || (all - wave >= WAVE_LEAST && now.wrapping_sub(memory.since) >= PATIENCE));
-                if joining {
-                    memory.since = now;
-                }
+                joining = !memory.striking && (odds || full) && all - wave >= WAVE_SIZE;
             }
             joining &= !shut;
         }
@@ -746,9 +743,6 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     }
     if leaves {
         wave::event(wave::LEFT, 0);
-        if wave::WAVE_ODDS > 0.0 {
-            memory.since = now;
-        }
         memory.attacking = true;
         memory.regroup = false;
         memory.fought = me.fought();
