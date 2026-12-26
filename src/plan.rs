@@ -21,6 +21,11 @@ mod tier;
 #[path = "sea.rs"]
 pub mod sea;
 
+/// Guard: gun towers over the outposts, the factories and the places that were raided, and what a gun tower is. A part of
+/// the plan, so that it uses the plan's sites; every place that asks it is marked "Guard".
+#[path = "guard.rs"]
+pub mod guard;
+
 /// What a builder may be asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Want {
@@ -31,6 +36,10 @@ pub enum Want {
     Maker,
     /// A gun tower in front of the base.
     Tower,
+    /// Guard: a gun tower over an outpost or a part of the base (`guard::wanted`).
+    Post,
+    /// A tower that something else than the wants asked for, against aircraft or ships: only a site is kept for it.
+    OtherTower,
     /// An energy storage building (`energy::STORE`).
     Storage,
 }
@@ -131,6 +140,8 @@ pub struct Memory {
     barren: bool,
     /// Second tier: what it keeps.
     tier: tier::Memory,
+    /// Guard: what it keeps.
+    guard: guard::Memory,
 }
 
 pub const NO_MEMORY: Memory = Memory {
@@ -148,6 +159,7 @@ pub const NO_MEMORY: Memory = Memory {
     dry: false,
     barren: false,
     tier: tier::NO_MEMORY,
+    guard: guard::NO_MEMORY,
 };
 
 impl Memory {
@@ -418,7 +430,8 @@ fn census(player: Player, memory: &mut Memory, now: u32) -> Census {
             }
         } else if is_energy(def) {
             c.energy += 1;
-        } else if def.armed() {
+        } else if if guard::KINDS_APART { guard::is_gun(def) && guard::at_base(unit, memory.anchor) } else { def.armed() } {
+            // Guard: the gun towers in front of the base alone, without `KINDS_APART` every tower.
             c.towers += 1;
         }
     }
@@ -484,7 +497,7 @@ const FACTORY_INCOME: f32 = knob!("FACTORY_INCOME", 0);
 const CONSTRUCTORS_PER: u32 = knob!("CONSTRUCTORS_PER", 0) as u32;
 const CONSTRUCTORS_MOST: u32 = knob!("CONSTRUCTORS_MOST", 6) as u32;
 
-const WANTS: usize = 6;
+pub const WANTS: usize = 7;
 
 /// The wants of a builder, most needed first.
 fn wants(player: Player, c: &Census, memory: &Memory, now: u32) -> [Option<Want>; WANTS] {
@@ -561,6 +574,10 @@ fn wants(player: Player, c: &Census, memory: &Memory, now: u32) -> [Option<Want>
     if towers < (TOWERS_EACH * c.factories).min(crate::level::level().towers) && player.metal() >= 0.15 * player.metal_capacity() {
         add(Want::Tower);
     }
+    // Guard: a gun tower over an outpost, once the opening is over.
+    if guard::wanted(now) && factories > 0 {
+        add(Want::Post);
+    }
     // Another factory while metal piles up, or (`FACTORY_INCOME`) when more metal comes in than the factories can use.
     let outgrown = FACTORY_INCOME > 0.0 && player.metal_income() >= FACTORY_INCOME * factories as f32;
     if (metal_rich || outgrown) && factories < FACTORIES {
@@ -620,7 +637,9 @@ pub fn fits(def: Def, want: Want) -> bool {
         Want::Energy => is_energy(def),
         Want::Factory => def.is_builder(),
         Want::Maker => def.makes_metal(),
-        Want::Tower => !def.is_builder() && !def.extracts_metal() && !def.makes_metal() && !is_energy(def) && def.firepower() > 0.0,
+        Want::Tower => !def.is_builder() && !def.extracts_metal() && !def.makes_metal() && !is_energy(def) && def.firepower() > 0.0 && !(guard::KINDS_APART && def.anti_air().is_some()),
+        Want::Post => guard::is_gun(def),
+        Want::OtherTower => false,
         Want::Storage => crate::energy::is_store(def),
     }
 }
@@ -634,7 +653,8 @@ fn rate(def: Def, kind: u32, want: Want, player: Player, world: &World) -> f32 {
         Want::Extractor | Want::Maker | Want::Storage => -cost,
         // The cheapest (an anti-air tower, where a constructor has one), or by what it is worth in a fight for its metal.
         Want::Tower if TOWER_BY_WORTH => crate::army::sqrt(def.max_health() as f32 * def.firepower()) / cost,
-        Want::Tower => -cost,
+        // Guard: the strongest the player can pay for (`guard::rate_gun`).
+        Want::Tower | Want::Post | Want::OtherTower => guard::rate_gun(def, player).unwrap_or(-cost),
         Want::Energy => def.energy_out() / cost,
         Want::Factory => {
             // Air arm: while an aircraft plant is wanted, one comes before every other factory (`air::AIR`).
@@ -1014,6 +1034,10 @@ fn left_to_nearer(builder: Unit, place: Cell, player: Player, nearer: i32) -> bo
 /// Orders the builder to build for the want, if it has a type for it and there is a site. With `far` the commander
 /// looks for an extractor's site as far as a constructor does.
 fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memory, world: &World, now: u32) -> bool {
+    // Guard: the post that needs a tower most has a place of its own.
+    if want == Want::Post {
+        return guard::build(builder, player, memory, world, now);
+    }
     let place = match want {
         Want::Tower => Some(world.front),
         Want::Factory => Some(world.home),
@@ -1049,7 +1073,7 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
                 }
                 site
             }
-            Want::Tower => base_site(def, front, builder, player, memory, now),
+            Want::Tower | Want::Post | Want::OtherTower => base_site(def, front, builder, player, memory, now),
             Want::Factory | Want::Storage => base_site(def, home, builder, player, memory, now),
             Want::Energy | Want::Maker => {
                 let afield = BUILD_AFIELD > 0 && out > BUILD_AFIELD;
@@ -1089,7 +1113,8 @@ fn build_around(builder: Unit, kind: u32, around: Cell, player: Player, memory: 
     game::order_build(builder, kind, at);
     let (first, size) = claim(at, def);
     let foot = def.footprint();
-    memory.remember(first, size, Want::Tower, now, Cell { x: at.x + foot.x / 2, y: at.y + foot.y / 2 }, builder);
+    let want = if guard::KINDS_APART { Want::OtherTower } else { Want::Tower };
+    memory.remember(first, size, want, now, Cell { x: at.x + foot.x / 2, y: at.y + foot.y / 2 }, builder);
     true
 }
 
@@ -1352,6 +1377,8 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     if SITE_DEAD {
         memory.forget_dead(player, slot, now);
     }
+    // Guard: what was lost since the last pass.
+    memory.guard.look(slot, world.home, now);
     game::note(0, 1);
     game::mark(1, c.idle_builders.count as i32);
     game::mark(2, (c.makers.count as u32 + 100 * c.towers) as i32);

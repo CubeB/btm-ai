@@ -113,18 +113,18 @@ const AIR_GROUND: bool = knob!("AIR_GROUND", 0) != 0.0;
 const AIR_BRAVE: u32 = knob!("AIR_BRAVE", 6) as u32;
 /// Where the land is not split, what the bombers do besides when no target is left that no anti-air weapon reaches,
 /// each behind its own knob. More targets: factories, anti-air and gun towers, and, last, the other buildings.
-const AIR_MORE: bool = knob!("AIR_MORE", 0) != 0.0;
+const AIR_MORE: bool = knob!("AIR_MORE", 1) != 0.0;
 /// The anti-air weapons themselves are targets, the one that the fewest weapons reach first, to open a gap.
-const AIR_BREAK: bool = knob!("AIR_BREAK", 0) != 0.0;
+const AIR_BREAK: bool = knob!("AIR_BREAK", 1) != 0.0;
 /// The targets of old are targets too where weapons reach them, and the bombers that go at anything the weapons reach
 /// meet outside their reach first and go in together. (Without it each goes in when it gets there.)
-const AIR_GATHER: bool = knob!("AIR_GATHER", 0) != 0.0;
+const AIR_GATHER: bool = knob!("AIR_GATHER", 1) != 0.0;
 /// With no other target, the bombers go at the enemy's units on the ground that are at the base.
-const AIR_DEFEND: bool = knob!("AIR_DEFEND", 0) != 0.0;
+const AIR_DEFEND: bool = knob!("AIR_DEFEND", 1) != 0.0;
 /// The bombers go at what weapons reach when there are `AIR_SPARE` more of them than the weapons that reach that
 /// target; and one fewer when none has had anything to do for `AIR_PATIENCE` ticks (0: always the same).
 const AIR_SPARE: u32 = knob!("AIR_SPARE", 2) as u32;
-const AIR_PATIENCE: u32 = knob!("AIR_PATIENCE", 0) as u32;
+const AIR_PATIENCE: u32 = knob!("AIR_PATIENCE", 1800) as u32;
 /// Whether the bombers ever go at what weapons reach where the land is not split.
 const DARES: bool = AIR_MORE || AIR_BREAK || AIR_GATHER;
 /// What those are worth: a factory, a gun tower, a building of no other kind, and an anti-air unit that moves.

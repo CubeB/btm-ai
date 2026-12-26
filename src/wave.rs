@@ -21,14 +21,14 @@
 use super::*;
 use crate::knob::knob;
 
-pub const GARRISON: u32 = knob!("GARRISON", 0) as u32;
+pub const GARRISON: u32 = knob!("GARRISON", 3) as u32;
 const GARRISON_SHARE: f32 = knob!("GARRISON_SHARE", 0.2);
-pub const SHUT_RAIDED: bool = knob!("SHUT_RAIDED", 0) != 0.0;
-pub const WAVE_ODDS: f32 = knob!("WAVE_ODDS", 0);
-pub const GATHER: bool = knob!("GATHER", 0) != 0.0;
-pub const RECALL: bool = knob!("RECALL", 0) != 0.0;
-pub const HOLD_LINE: bool = knob!("HOLD_LINE", 0) != 0.0;
-pub const WAVE_FORGET: bool = knob!("WAVE_FORGET", 0) != 0.0;
+pub const SHUT_RAIDED: bool = knob!("SHUT_RAIDED", 1) != 0.0;
+pub const WAVE_ODDS: f32 = knob!("WAVE_ODDS", 1.3);
+pub const GATHER: bool = knob!("GATHER", 1) != 0.0;
+pub const RECALL: bool = knob!("RECALL", 1) != 0.0;
+pub const HOLD_LINE: bool = knob!("HOLD_LINE", 1) != 0.0;
+pub const WAVE_FORGET: bool = knob!("WAVE_FORGET", 1) != 0.0;
 /// Whether the army's account of its waves is put in the debug words (`trace`).
 pub const TRACE: bool = knob!("WAVE_TRACE", 0) != 0.0;
 /// Whether any rule needs to know how the base stands.

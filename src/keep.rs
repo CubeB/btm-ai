@@ -155,7 +155,9 @@ const WAYS_AT: usize = SEAS_AT + 2 * BLOCKS;
 const CONTACTS_AT: usize = WAYS_AT + BLOCKS / 2;
 const KINDS_AT: usize = CONTACTS_AT + crate::sight::CONTACTS * size_of::<crate::sight::Contact>();
 const EYES_AT: usize = room(KINDS_AT + 2 * crate::roulette::KINDS);
-const FOES_AT: usize = room(EYES_AT + crate::sight::EYES * size_of::<crate::sight::Eye>());
+const STOOD_AT: usize = room(EYES_AT + crate::sight::EYES * size_of::<crate::sight::Eye>());
+const RAIDS_AT: usize = room(STOOD_AT + 10 * crate::plan::guard::STOOD * size_of::<crate::plan::guard::Stood>());
+const FOES_AT: usize = room(RAIDS_AT + 10 * crate::plan::guard::RAIDS * size_of::<crate::plan::guard::Raid>());
 const THREATS_AT: usize = room(FOES_AT + crate::fight::FOES * size_of::<crate::fight::Foe>());
 const GIVEN_AT: usize = room(THREATS_AT + crate::raid::THREATS * size_of::<crate::raid::Threat>());
 const SIZE: usize = GIVEN_AT + crate::game::ORDERS * size_of::<crate::game::Given>();
@@ -168,6 +170,9 @@ pub const SEAS: Table<u16> = Table::new(SEAS_AT, BLOCKS);
 pub const WAYS: Table<u8> = Table::new(WAYS_AT, BLOCKS / 2);
 pub const CONTACTS: Table<crate::sight::Contact> = Table::new(CONTACTS_AT, crate::sight::CONTACTS);
 pub const KINDS: Table<u16> = Table::new(KINDS_AT, crate::roulette::KINDS);
+/// The buildings each player had at its last pass, and the places where it lost some (`plan::guard`).
+pub const STOOD: Table<crate::plan::guard::Stood> = Table::new(STOOD_AT, 10 * crate::plan::guard::STOOD);
+pub const RAIDS: Table<crate::plan::guard::Raid> = Table::new(RAIDS_AT, 10 * crate::plan::guard::RAIDS);
 
 // Tables of the pass in hand. They keep nothing: they are here because the window (`WINDOW`) has no room for them.
 pub const EYES: Table<crate::sight::Eye> = Table::new(EYES_AT, crate::sight::EYES);
@@ -178,7 +183,7 @@ pub const GIVEN: Table<crate::game::Given> = Table::new(GIVEN_AT, crate::game::O
 /// The mod's window: its data, and then its stack, which begins at the window's end in every call.
 const WINDOW: u32 = 32768;
 /// The most the data may take of it: `pack.py` checks it.
-const DATA: u32 = 15360;
+const DATA: u32 = 15616;
 
 /// The window's part that is the stack's.
 fn stack() -> (u32, u32) {
