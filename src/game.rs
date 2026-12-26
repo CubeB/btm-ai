@@ -1,42 +1,24 @@
-//! The game as the mod sees it: the records of the shared memory, read at the offsets of the core's generated layout,
-//! the few slots of other modules it calls, and the effects it publishes.
+//! The game as the mod sees it: the records of the shared memory, read at the offsets of the core's generated layout, and
+//! the changes it asks for (`hooks.Send`). A mod's module can call none of the game's own modules, so the rules it needs
+//! of them are here too: which order a unit gets (`order_kind`) and where a building can stand (`site_metal`), both
+//! written from btm's `specs/`.
 
 use core::ptr::{read_unaligned, read_volatile};
 
-/// The record layouts, generated from the kit: the core's own copy, so that the two cannot drift apart.
-#[path = "../../core/src/play/layout_gen.rs"]
-#[allow(clippy::all)]
+/// The record layouts (`"requires": {"layout": 1}`): those of the core's that the mod reads, copied by `layout.py`.
+#[path = "layout.rs"]
 pub mod layout;
 
+use crate::keep::GIVEN as TABLE;
 use layout as L;
 
-#[link(wasm_import_module = "orders")]
+#[link(wasm_import_module = "hooks")]
 extern "C" {
-    #[link_name = "GetOrderType"]
-    fn get_order_type(mode: i32, unit: u32, target: u32, pos: *const i32) -> i32;
-}
-#[link(wasm_import_module = "map")]
-extern "C" {
-    #[link_name = "CanBuildAt"]
-    fn can_build_at(def: u32, cell: *const i16, a: i32, b: u32) -> i32;
-}
-#[link(wasm_import_module = "los_radar")]
-extern "C" {
-    #[link_name = "GetMapCell"]
-    fn get_map_cell(a: i32, y: i32) -> u32;
-}
-#[link(wasm_import_module = "services")]
-extern "C" {
-    #[link_name = "Emit"]
-    fn emit(effect: *const i32, size: i32);
-}
-#[link(wasm_import_module = "economy")]
-extern "C" {
-    #[link_name = "UnitAccount"]
-    fn unit_account(unit: u32, out: *mut f32);
+    #[link_name = "Send"]
+    fn send(effect: *const i32, size: i32) -> i32;
 }
 
-// The data words: the core writes them before every call.
+// The data words: the engine writes them before the first call.
 #[no_mangle]
 pub static mut g_game: u32 = 0;
 #[no_mangle]
@@ -45,45 +27,136 @@ pub static mut g_simGlobals: u32 = 0;
 pub static mut g_extTdf: u32 = 0;
 #[no_mangle]
 pub static mut g_blockBase: u32 = 0;
-
-/// Sixteen numbers the core prints with its report of a run (`core play --report`): what the mod wants seen while it is
-/// worked on. They mean what the code that writes them says, and nothing reads them back.
 #[no_mangle]
-pub static mut g_debug: [i32; 16] = [0; 16];
+pub static mut g_modRegion: u32 = 0;
 
-/// Not 0: the core keeps `ai`'s answer to an attack from the mod's units. `ai` stops a computer player's commander
-/// each time it is hit, for its own plan to give it work again; under the mod that only deletes the order it was given.
-#[no_mangle]
-pub static mut g_ownOrders: i32 = crate::knob::knob!("OWN_ORDERS", 1) as i32;
+/// Whether each pass ends with a line of the sixteen debug numbers on btm's error stream (`tell`).
+const DEBUG: bool = crate::knob::knob!("DEBUG", 0) != 0.0 || crate::audit::ON;
+
+/// Sixteen numbers for what is wanted seen while the mod is worked on. They mean what the code that writes them says, and
+/// nothing reads them back.
+static mut NUMBERS: [i32; 16] = [0; 16];
 
 /// Adds to a debug number.
 pub fn note(index: usize, add: i32) {
-    if crate::audit::ON || crate::energy_audit::ON {
-        return;
-    }
-    // SAFETY: the module runs on one thread; the write is volatile because only the core reads the words.
-    unsafe {
-        let at = (&raw mut g_debug).cast::<i32>().add(index % 16);
-        at.write_volatile(at.read_volatile().wrapping_add(add));
+    if DEBUG && !crate::audit::ON {
+        // SAFETY: the module runs on one thread.
+        unsafe { NUMBERS[index % 16] = NUMBERS[index % 16].wrapping_add(add) };
     }
 }
 
 /// Sets a debug number.
 pub fn mark(index: usize, value: i32) {
-    if crate::audit::ON || crate::energy_audit::ON {
-        return;
+    if DEBUG && !crate::audit::ON {
+        // SAFETY: as `note`.
+        unsafe { NUMBERS[index % 16] = value };
     }
-    // SAFETY: as `note`.
-    unsafe { (&raw mut g_debug).cast::<i32>().add(index % 16).write_volatile(value) }
 }
 
-/// Sets all the debug numbers at once: the builders' account (`audit`) or the energy account (`energy_audit`), which
-/// has them to itself.
+/// Sets all the debug numbers at once: the builders' account (`audit`) has them to itself.
 pub fn trace(words: &[i32; 16]) {
-    for (index, &word) in words.iter().enumerate() {
-        // SAFETY: as `note`.
-        unsafe { (&raw mut g_debug).cast::<i32>().add(index).write_volatile(word) }
+    // SAFETY: as `note`.
+    unsafe { NUMBERS = *words }
+}
+
+/// A line of btm's error stream, made piece by piece. Only a build with debug numbers has the import `Log`.
+#[cfg(feature = "log")]
+struct Line {
+    text: [u8; 256],
+    len: usize,
+}
+
+#[cfg(feature = "log")]
+impl Line {
+    fn put(&mut self, text: &[u8]) {
+        for &c in text.iter().take(self.text.len() - self.len) {
+            self.text[self.len] = c;
+            self.len += 1;
+        }
     }
+
+    fn number(&mut self, name: &str, value: i32) {
+        self.put(name.as_bytes());
+        self.put(b" ");
+        let (mut digits, mut at, mut left) = ([0u8; 11], 11, value.unsigned_abs());
+        loop {
+            at -= 1;
+            digits[at] = b'0' + (left % 10) as u8;
+            left /= 10;
+            if left == 0 {
+                break;
+            }
+        }
+        if value < 0 {
+            at -= 1;
+            digits[at] = b'-';
+        }
+        self.put(&digits[at..]);
+    }
+
+    fn write(self) {
+        #[link(wasm_import_module = "hooks")]
+        extern "C" {
+            #[link_name = "Log"]
+            fn log(text: *const u8, size: i32);
+        }
+        // SAFETY: the import reads the line.
+        unsafe { log(self.text.as_ptr(), self.len as i32) }
+    }
+}
+
+/// Writes the debug numbers of a player's pass as a line, and the most of the stack the pass used.
+#[cfg(feature = "log")]
+pub fn tell(slot: u32) {
+    let mut line = Line { text: [0; 256], len: 0 };
+    line.number("report tick", ticks() as i32);
+    line.number(" player", slot as i32);
+    line.put(b" debug");
+    // SAFETY: as `note`.
+    for value in unsafe { NUMBERS } {
+        line.number("", value);
+    }
+    line.number(" stack", crate::keep::stack_used() as i32);
+    line.write();
+}
+
+#[cfg(not(feature = "log"))]
+pub fn tell(_slot: u32) {}
+
+/// With the knob `ORDERS`, writes each order as a line: the unit, the kind, the target, the place and the numbers.
+#[cfg(feature = "log")]
+fn tell_order(unit: Unit, kind: u32, target: Option<Unit>, at: Cell, params: [i32; 2]) {
+    if crate::knob::knob!("ORDERS", 0) != 0.0 {
+        let mut line = Line { text: [0; 256], len: 0 };
+        line.number("order tick", ticks() as i32);
+        line.number(" player", unit.owner() as i32);
+        line.number(" unit", unit.number() as i32);
+        line.number(" type", unit.kind() as i32);
+        line.number(" kind", kind as i32);
+        line.number(" target", target.map_or(0, |t| t.number() as i32));
+        line.number(" x", at.x);
+        line.number(" y", at.y);
+        line.number(" params", params[0]);
+        line.number("", params[1]);
+        line.write();
+    }
+}
+
+#[cfg(not(feature = "log"))]
+fn tell_order(_unit: Unit, _kind: u32, _target: Option<Unit>, _at: Cell, _params: [i32; 2]) {}
+
+/// Forgets what a pass before this one left in the window: nothing of it may reach what is kept (`keep`).
+pub fn begin() {
+    // SAFETY: the module runs on one thread; all 0 is a value of both.
+    unsafe {
+        NUMBERS = [0; 16];
+        (&raw mut GIVEN).write_bytes(0, 1);
+    }
+}
+
+/// Whether the match is a mission of a campaign (game type 1, the first word of the record of the match that `Game.net` names).
+pub fn is_campaign() -> bool {
+    r32(address(r32(game() + L::Game::net)) + L::Mission::type_) == 1
 }
 
 /// The address of the `Game` record.
@@ -116,7 +189,7 @@ fn address(offset: u32) -> u32 {
 }
 
 #[inline(always)]
-fn offset(address: u32) -> u32 {
+pub(crate) fn offset(address: u32) -> u32 {
     if address == 0 {
         0
     } else {
@@ -192,8 +265,12 @@ pub struct MetalRow(u32);
 
 /// The row `y` of the map, which must be on it.
 pub fn metal_row(y: i32) -> MetalRow {
-    // SAFETY: the slot gives the address of the row's first cell record.
-    MetalRow(unsafe { get_map_cell(0, y) })
+    MetalRow(cell_at(0, y))
+}
+
+/// The record of a cell, which must be on the map.
+fn cell_at(x: i32, y: i32) -> u32 {
+    address(r32(game() + L::Game::cells)).wrapping_add(L::Cell::SIZE * (y * r32(game() + L::Game::width) as i32 + x) as u32)
 }
 
 impl MetalRow {
@@ -223,9 +300,18 @@ impl Player {
         Player(game() + L::Game::players + slot * L::Player::SIZE)
     }
 
+    pub fn slot(self) -> u32 {
+        (self.0 - game() - L::Game::players) / L::Player::SIZE
+    }
+
     /// Whether the slot holds a player that is still in the match.
     pub fn live(self) -> bool {
         r32(self.0 + L::Player::active) != 0
+    }
+
+    /// Whether the computer plays the player (`Player.type`).
+    pub fn is_computer(self) -> bool {
+        r8(self.0 + L::Player::type_) == 2
     }
 
     /// The units the player has killed and lost so far, together: a number that moves while it fights.
@@ -331,24 +417,28 @@ impl Unit {
         rf(self.0 + L::Unit::buildLeft) != 0.0
     }
 
-    /// Has no order.
+    /// Has no order. (Factory Roulette: a factory it has been spoken to in holds orders to wait while it has nothing to do.)
     pub fn idle(self) -> bool {
-        r32(self.0 + L::Unit::list) == 0
+        self.order().is_none_or(|o| o.kind() == ORDER_WAIT && crate::roulette::on())
+    }
+
+    /// The orders in the unit's record, first to last: without those given in this pass.
+    pub fn queue(self) -> impl Iterator<Item = Order> {
+        let order = |offset: u32| Some(address(offset)).filter(|&at| at != 0).map(Order);
+        core::iter::successors(order(r32(self.0 + L::Unit::list)), move |o| order(r32(o.0 + L::Order::next)))
     }
 
     /// Has nothing to do: no order, or the idle order a unit holds between orders, or the order a new unit has to clear
     /// its factory's pad, which an order to go somewhere does better. (An order to build has a mark of its own, but
     /// an order to move or to attack has none: only the idle order tells.)
     pub fn free(self) -> bool {
-        let order = address(r32(self.0 + L::Unit::list));
-        order == 0 || r32(order + L::Order::flags_42) & ORDER_IDLE != 0 || r8(order + L::Order::kind) == ORDER_PARK
+        self.order().is_none_or(Order::is_free)
     }
 
     /// Has an order to go to a place it has found no way to: one under a building or wreckage, or shut in by them. The
     /// game tries such an order again for good, so it never ends, and the unit stands where the way stopped.
     pub fn stranded(self) -> bool {
-        let order = address(r32(self.0 + L::Unit::list));
-        order != 0 && r8(order + L::Order::kind) == ORDER_MOVE && r32(order + L::Order::flags_42) & ORDER_TRIED_AGAIN != 0
+        self.order().is_some_and(|o| o.kind() == ORDER_MOVE && o.marks() & ORDER_TRIED_AGAIN != 0)
     }
 
     /// Where the unit is in the world: x, height and z in 16.16.
@@ -408,8 +498,11 @@ impl Unit {
         rf(self.0 + L::Unit::buildLeft)
     }
 
-    /// The unit's first order, if it has one.
+    /// The unit's first order, if it has one: the one it was given in this pass, before the one of its record.
     pub fn order(self) -> Option<Order> {
+        if let Some(i) = given_to(self) {
+            return Some(Order(i as u32));
+        }
         let order = address(r32(self.0 + L::Unit::list));
         (order != 0).then_some(Order(order))
     }
@@ -421,58 +514,128 @@ impl Unit {
 
     /// The unit its first order is aimed at, if any.
     pub fn order_target(self) -> Option<Unit> {
-        let order = address(r32(self.0 + L::Unit::list));
-        if order == 0 {
-            return None;
-        }
-        let target = address(r32(order + L::Order::target));
-        (target != 0).then_some(Unit(target))
+        self.order().and_then(Order::target)
     }
 }
 
 /// The kind of a mobile builder's order to build (`MobileBuild`), and of the order to help build (`HelpBuild`).
 pub const ORDER_BUILD: u32 = 25;
 pub const ORDER_HELP: u32 = 23;
+/// The kind of a factory's order to build (`BuildingBuild`), and of the order to wait (`Wait`).
+pub const ORDER_FACTORY: u32 = 12;
+const ORDER_WAIT: u32 = 66;
 
-/// An order's record.
+/// An order given in this pass. What a mod sends is done only when the call has ended, so the unit's record has the order
+/// it had before: the parts of a pass read this first, or a second one would give its own order to a unit that has one.
+#[derive(Clone, Copy)]
+pub struct Given {
+    unit: Option<Unit>,
+    target: Option<Unit>,
+    cell: Cell,
+    kind: u32,
+    build: u32,
+}
+
+/// The orders of a pass that are remembered. Of more, the rest are given all the same.
+pub const ORDERS: usize = 256;
+
+/// Which orders were given: the first `count` of the table `keep::GIVEN`.
+struct AllGiven {
+    count: usize,
+    /// A bit for the units in the list, by their number, so that most units are found not to be in it at once.
+    marks: [u32; 16],
+}
+
+static mut GIVEN: AllGiven = AllGiven { count: 0, marks: [0; 16] };
+
+fn all_given() -> &'static mut AllGiven {
+    // SAFETY: the module runs on one thread, and no two of these references are held at once.
+    unsafe { &mut *(&raw mut GIVEN) }
+}
+
+/// The place in the list of the order a unit was given in this pass.
+fn given_to(unit: Unit) -> Option<usize> {
+    let all = all_given();
+    let n = unit.number() as usize % 512;
+    if all.marks[n / 32] & (1 << (n % 32)) == 0 {
+        return None;
+    }
+    TABLE.first(all.count).position(|g| g.unit == Some(unit))
+}
+
+fn give(unit: Unit, target: Option<Unit>, cell: Cell, kind: u32, build: u32) {
+    let before = given_to(unit);
+    let all = all_given();
+    let at = before.unwrap_or(all.count);
+    if at == ORDERS {
+        return;
+    }
+    TABLE.set(at, Given { unit: Some(unit), target, cell, kind, build });
+    all.count = all.count.max(at + 1);
+    let n = unit.number() as usize % 512;
+    all.marks[n / 32] |= 1 << (n % 32);
+}
+
+/// An order: the address of its record, or the place in `keep::GIVEN` of one given in this pass, which is below any record's.
 #[derive(Clone, Copy)]
 pub struct Order(u32);
 
 impl Order {
+    fn given(self) -> Option<Given> {
+        ((self.0 as usize) < ORDERS).then(|| TABLE.get(self.0 as usize))
+    }
+
     pub fn kind(self) -> u32 {
-        r8(self.0 + L::Order::kind)
+        self.given().map_or_else(|| r8(self.0 + L::Order::kind), |g| g.kind)
+    }
+
+    fn marks(self) -> u32 {
+        self.given().map_or_else(|| r32(self.0 + L::Order::flags_42), |_| 0)
     }
 
     /// How far the order has come, by its kind's own count: an order to build is on its way to the site at 0 and 1,
     /// and building from 2.
     pub fn state(self) -> u32 {
-        r8(self.0 + L::Order::state)
+        self.given().map_or_else(|| r8(self.0 + L::Order::state), |_| 0)
     }
 
     /// The cell of the place the order names: of an order to build, the middle of the site.
     pub fn cell(self) -> Cell {
-        Cell { x: (r32(self.0 + L::Order::pos) as i32) >> 20, y: (r32(self.0 + L::Order::pos + 8) as i32) >> 20 }
+        let place = |at: u32| (r32(self.0 + L::Order::pos + at) as i32) >> 20;
+        self.given().map_or_else(|| Cell { x: place(0), y: place(8) }, |g| g.cell)
     }
 
     /// Of an order to build: the unit type to build.
     pub fn build_kind(self) -> u32 {
-        r32(self.0 + L::Order::ticks) & 0xffff
+        self.given().map_or_else(|| r32(self.0 + L::Order::ticks) & 0xffff, |g| g.build)
+    }
+
+    /// Of an order in a factory's record: the whole word that says what to build, and how many.
+    pub fn build_word(self) -> u32 {
+        r32(self.0 + L::Order::ticks)
+    }
+
+    pub fn count(self) -> i32 {
+        r32(self.0 + L::Order::radius) as i32
     }
 
     /// Of an order to build: how many times the site was found blocked.
     pub fn tries(self) -> u32 {
-        r32(self.0 + L::Order::progress)
+        self.given().map_or_else(|| r32(self.0 + L::Order::progress), |_| 0)
     }
 
     /// The unit the order is aimed at: of an order to build, the building once it is begun.
     pub fn target(self) -> Option<Unit> {
+        if let Some(given) = self.given() {
+            return given.target;
+        }
         let target = address(r32(self.0 + L::Order::target));
         (target != 0).then_some(Unit(target))
     }
 
     /// Whether the idle order, or the order to clear a factory's pad (`Unit::free`).
     pub fn is_free(self) -> bool {
-        r32(self.0 + L::Order::flags_42) & ORDER_IDLE != 0 || self.kind() == ORDER_PARK
+        self.marks() & ORDER_IDLE != 0 || self.kind() == ORDER_PARK
     }
 }
 
@@ -495,6 +658,12 @@ impl Def {
 
     pub fn mobile(self) -> bool {
         r8(self.0 + L::UnitDef::mobile) != 0
+    }
+
+    /// Whether the type's name (`unitname`) is `side` and then `name`, whatever its case.
+    pub fn named(self, side: &[u8], name: &[u8]) -> bool {
+        let letter = |i: usize| r8(self.0 + L::UnitDef::unitname + i as u32) as u8;
+        side.iter().chain(name).enumerate().all(|(i, c)| letter(i).eq_ignore_ascii_case(c)) && letter(side.len() + name.len()) == 0
     }
 
     /// The types the unit can build: none for a unit that is no builder.
@@ -674,14 +843,83 @@ impl Def {
         sides
     }
 
-    /// Whether the type can be built with its footprint's first cell at `at`, and the metal under the footprint if so.
+    /// Whether the type can be built with its footprint's first cell at `at`, and the metal under the footprint if so:
+    /// the build test of `specs/map.md`, with no player and the type id 0.
     pub fn site_metal(self, at: Cell) -> Option<u32> {
-        let cell = [at.x as i16, at.y as i16];
-        // SAFETY: the slot reads the two words of `cell` and the definition's record.
-        if unsafe { can_build_at(self.0, cell.as_ptr(), 0, 0) } == 0 {
+        let (size, foot) = (map_size(), self.footprint());
+        let yard = address(r32(self.0 + L::UnitDef::yardmap));
+        if yard == 0 || at.x < 1 || at.y < 1 || at.x + foot.x >= size.x || at.y + foot.y >= size.y {
             return None;
         }
-        Some(r32(sim() + L::SimGlobals::g_lastPlaceMetalSum))
+        let mut metal = 0;
+        // The lowest and the highest ground of the ground cells, and the highest of those that must not stand above it.
+        let (mut low, mut high, mut highest) = (255, 0, 0);
+        let (mut vent_wanted, mut vent) = (false, false);
+        for k in 0..foot.x * foot.y {
+            let cell = cell_at(at.x + k % foot.x, at.y + k / foot.x);
+            let marks = r8(yard + k as u32);
+            metal += r8(cell + L::Cell::metal);
+            if marks & 0x01 != 0 && r8(cell + L::Cell::flags) & 2 != 0 || marks & 0x06 != 0 && ru16(cell + L::Cell::unit) != 0 {
+                return None;
+            }
+            if marks & 0x20 != 0 && feature_blocks(cell) || marks & 0x40 != 0 && feature_marks(cell) & FEATURE_INDESTRUCTIBLE != 0 {
+                return None;
+            }
+            if marks & 0x80 != 0 {
+                vent_wanted = true;
+                vent |= feature_marks(cell) & FEATURE_VENT != 0;
+            }
+            if marks & 0x08 != 0 {
+                low = low.min(r8(cell + L::Cell::low) as i32);
+                high = high.max(r8(cell + L::Cell::high) as i32);
+            }
+            if marks & 0x10 != 0 {
+                highest = highest.max(r8(cell + L::Cell::high) as i32);
+            }
+        }
+        let sea = sea_level();
+        let ground = if high < low { (sea - r8(self.0 + L::UnitDef::draft) as i32) & 0xff } else { low };
+        let fits = !(vent_wanted && !vent)
+            && !(high >= low && high - low > self.max_slope())
+            && highest <= ground
+            && low >= sea - self.max_water_depth()
+            && high.max(highest) <= sea - self.min_water_depth();
+        fits.then_some(metal)
+    }
+}
+
+const FEATURE_VENT: u32 = 0x20;
+const FEATURE_BLOCKING: u32 = 0x40;
+const FEATURE_INDESTRUCTIBLE: u32 = 0x200;
+
+/// The feature word of a cell, or of the cell its feature is counted from, and whether it was that one's.
+fn feature_word(cell: u32) -> (u32, bool) {
+    let word = ru16(cell + L::Cell::feature);
+    if word != 0xfffe {
+        return (word, false);
+    }
+    let back = r8(cell + L::Cell::offsetY) * r32(game() + L::Game::width) + r8(cell + L::Cell::offsetX);
+    (ru16(cell.wrapping_sub(back * L::Cell::SIZE) + L::Cell::feature), true)
+}
+
+fn feature_flags(word: u32) -> u32 {
+    ru16(address(r32(game() + L::Game::features)) + L::Feature::SIZE * word + L::Feature::flags16)
+}
+
+/// The marks (`flags16`) of the feature on a cell, 0 where there is none (`specs/map.md`, "The feature tests").
+fn feature_marks(cell: u32) -> u32 {
+    match feature_word(cell) {
+        (word, far) if word < 0xfffb && (far || word < r32(game() + L::Game::featureCount)) => feature_flags(word),
+        _ => 0,
+    }
+}
+
+/// Whether a cell is blocked by a feature (the same).
+fn feature_blocks(cell: u32) -> bool {
+    match feature_word(cell) {
+        (word, true) => word < 0xfffb && feature_flags(word) & FEATURE_BLOCKING != 0,
+        (NO_FEATURE, false) => false,
+        (word, false) => word >= 0xfffb || word >= r32(game() + L::Game::featureCount) || feature_flags(word) & FEATURE_BLOCKING != 0,
     }
 }
 
@@ -753,84 +991,174 @@ impl Iterator for BuildList {
 }
 
 fn publish(words: &[i32]) {
-    // SAFETY: the slot reads `words`.
-    unsafe { emit(words.as_ptr(), (words.len() * 4) as i32) }
+    // SAFETY: the import reads `words`.
+    unsafe { send(words.as_ptr(), (words.len() * 4) as i32) };
 }
 
-const EFFECT_ADD_ORDER: i32 = 240;
-const EFFECT_QUEUE_BUILD: i32 = 241;
-/// The relations `orders.GetOrderType` gives an order for: to go to a place, to attack towards it, to build on it.
-const MODE_MOVE: i32 = 2;
-const MODE_ATTACK: i32 = 3;
-const MODE_BUILD: i32 = 14;
+/// The changes the mod asks for (`sends` in `mod.json`): the kinds the game's own `ai` module's effects become.
+const ORDERS_ADD: i32 = 288;
+const ORDERS_QUEUE_BUILD: i32 = 289;
+const UNITS_SET_STATE_BITS: i32 = 352;
 
-/// Orders a unit to a place in the world, in place of what it was doing: to go there, or to attack towards it.
-fn order_to(unit: Unit, mode: i32, pos: [i32; 3]) {
-    // SAFETY: the slot reads the unit's record and the three words of `pos`.
-    let order = unsafe { get_order_type(mode, unit.0, 0, pos.as_ptr()) };
-    // No order: the unit cannot do it.
-    if order != 0 {
-        publish(&[EFFECT_ADD_ORDER, offset(unit.0) as i32, order, 0, 0, 1, pos[0], pos[1], pos[2], 0, 0]);
+/// What an order is for: the relations of `orders.GetOrderType` that the mod asks about.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum To {
+    /// To go to a place (mode 2, with no target).
+    Move,
+    /// To attack a unit, or towards a place (mode 3).
+    Attack,
+    /// The special attack: a commander's D-gun, an order the run turns into an attack aimed with the third weapon (4).
+    Special,
+    /// To help build a unit, or to repair it (8).
+    Help,
+    /// To reclaim a unit (12): on its way to the unit at 0 and 1, as an order to build is.
+    Reclaim,
+    /// To build on a place (14).
+    Build,
+}
+
+const UNIT_ARMED: u32 = 0x8000_0000;
+const UNIT_IMMOBILE: u32 = 0x2000_0000;
+
+impl Unit {
+    fn flags(self) -> u32 {
+        r32(self.0 + L::Unit::flags)
+    }
+
+    /// The marks and the definition's flags of the weapon in a slot of the unit, 0 with none.
+    fn weapon(self, slot: u32) -> (u32, u32) {
+        let at = self.0 + L::Unit::weapons + 28 * slot;
+        let def = address(r32(at + 12));
+        (r8(at + 27), if def == 0 { 0 } else { r32(def + L::WeaponDef::flags) })
+    }
+
+    /// The kind of the order the unit is given for a relation to a target or a place, 0 for none: the rule of
+    /// `specs/orders.md`, `GetOrderType`, for the modes the mod uses. A module of a mod cannot ask the game for it.
+    fn order_kind(self, to: To, target: Option<Unit>) -> u32 {
+        let def = self.def();
+        let flags2 = r32(def.0 + L::UnitDef::flags2);
+        let pick = |flying: u32, other: u32| if def.flies() { flying } else { other };
+        let stands = r32(self.0 + L::Unit::motion) == 0;
+        if target.is_some_and(|t| t.flags() & UNIT_ALIVE == 0) {
+            return 0;
+        }
+        match (to, target) {
+            (To::Move, _) if flags2 & 0x80 == 0 => 0,
+            (To::Move, _) if stands => 30,
+            (To::Move, _) => pick(55, ORDER_MOVE),
+            (To::Attack, _) => self.attack_kind(def, flags2, stands, target),
+            (To::Special, _) => if flags2 & 0x4000 != 0 { 9 } else { 0 },
+            (To::Help, Some(t)) if self.can_repair(def, flags2, t) => {
+                if t.unfinished() { pick(51, ORDER_HELP) } else { pick(61, 35) }
+            }
+            (To::Reclaim, Some(_)) if flags2 & 0x400 != 0 => pick(59, ORDER_RECLAIM),
+            (To::Build, _) if !stands && r32(def.0 + L::UnitDef::ids) != 0 => pick(54, ORDER_BUILD),
+            _ => 0,
+        }
+    }
+
+    /// The mode-3 rule.
+    fn attack_kind(self, def: Def, flags2: u32, stands: bool, target: Option<Unit>) -> u32 {
+        if flags2 & 0x10 == 0 {
+            return 0;
+        }
+        let flags1 = r32(def.0 + L::UnitDef::flags1);
+        if self.flags() & UNIT_ARMED != 0 {
+            let ((_, first), (second_marks, second)) = (self.weapon(0), self.weapon(1));
+            let drops = def.bomb().is_some();
+            let Some(foe) = target.filter(|t| !Player::of_slot(self.owner()).allied_with(t.owner())) else {
+                return match () {
+                    _ if first & WEAPON_TO_AIR != 0 => 0,
+                    _ if !def.flies() => 46,
+                    _ if drops => 2,
+                    _ => 4,
+                };
+            };
+            if foe.flags() & 3 != 2 && first & WEAPON_TO_AIR != 0 {
+                return 0;
+            }
+            let second_wet = second_marks & 2 != 0 && second & WEAPON_WATER != 0;
+            if foe.submerged() {
+                if first & WEAPON_WATER == 0 && !second_wet {
+                    return 0;
+                }
+            } else if flags1 & 0x1000 != 0 && (first & WEAPON_WATER != 0 || second_wet) {
+                return 0;
+            }
+            if def.flies() {
+                return match (drops, foe.def().flies()) {
+                    (true, false) => 2,
+                    (false, true) => 3,
+                    (false, false) => if flags1 & 0x800_0000 != 0 { 5 } else { 4 },
+                    (true, true) => 0,
+                };
+            }
+            if !stands {
+                return 6;
+            }
+            if self.flags() & UNIT_IMMOBILE != 0 {
+                return 8;
+            }
+        }
+        if flags1 & 0x1000_0000 != 0 { 7 } else { 0 }
+    }
+
+    /// `units.CanRepair`.
+    fn can_repair(self, def: Def, flags2: u32, target: Unit) -> bool {
+        let top = r16(target.0 + L::Unit::yWhole) + r16(target.def().0 + L::UnitDef::modelMaxY + 2);
+        let deep = if def.flies() {
+            r32(def.0 + L::UnitDef::flags1) & 0x20_0000 == 0 && top < sea_level()
+        } else {
+            top < sea_level() - def.max_water_depth()
+        };
+        flags2 & 0x200 != 0 && target.health() != target.def().max_health() && target.flags() & 3 != 2 && !deep
     }
 }
 
+/// Gives a unit an order in place of what it was doing, if it can have it.
+fn order(unit: Unit, to: To, target: Option<Unit>, pos: Option<[i32; 3]>, params: [i32; 2]) -> bool {
+    let kind = unit.order_kind(to, target);
+    if kind == 0 {
+        return false;
+    }
+    let at = pos.unwrap_or([0; 3]);
+    let aim = target.map_or(0, |t| offset(t.0) as i32);
+    publish(&[ORDERS_ADD, offset(unit.0) as i32, kind as i32, 0, aim, pos.is_some() as i32, at[0], at[1], at[2], params[0], params[1]]);
+    let cell = Cell { x: at[0] >> 20, y: at[2] >> 20 };
+    tell_order(unit, kind, target, cell, params);
+    give(unit, target, cell, kind, params[0] as u32);
+    true
+}
+
+/// Orders a unit to go to a place in the world, in place of what it was doing.
 pub fn order_move(unit: Unit, pos: [i32; 3]) {
-    order_to(unit, MODE_MOVE, pos);
+    order(unit, To::Move, None, Some(pos), [0; 2]);
 }
 
 /// Orders a unit to attack another, in place of what it was doing. Whether it can.
 pub fn order_attack_unit(unit: Unit, target: Unit) -> bool {
-    let pos = target.pos();
-    // SAFETY: the slot reads the two units' records and the three words of `pos`.
-    let order = unsafe { get_order_type(MODE_ATTACK, unit.0, target.0, pos.as_ptr()) };
-    if order == 0 {
-        return false;
-    }
-    publish(&[EFFECT_ADD_ORDER, offset(unit.0) as i32, order, 0, offset(target.0) as i32, 1, pos[0], pos[1], pos[2], 0, 0]);
-    true
+    order(unit, To::Attack, Some(target), Some(target.pos()), [0; 2])
 }
-
-/// The relation `orders.GetOrderType` gives the special attack for: a commander's D-gun, an order the run turns into an
-/// attack aimed with the third weapon (`AttackSpecial`).
-const MODE_SPECIAL: i32 = 4;
 
 /// Whether a unit can be ordered to attack another.
 pub fn can_attack(unit: Unit, target: Unit) -> bool {
-    let pos = target.pos();
-    // SAFETY: as `order_attack_unit`.
-    unsafe { get_order_type(MODE_ATTACK, unit.0, target.0, pos.as_ptr()) != 0 }
+    unit.order_kind(To::Attack, Some(target)) != 0
 }
 
 /// Orders a unit to fire its special weapon (a commander's D-gun) at another, in place of what it was doing. Whether it can.
 pub fn order_special(unit: Unit, target: Unit) -> bool {
-    let pos = target.pos();
-    // SAFETY: as `order_attack_unit`.
-    let order = unsafe { get_order_type(MODE_SPECIAL, unit.0, target.0, pos.as_ptr()) };
-    if order == 0 {
-        return false;
-    }
-    publish(&[EFFECT_ADD_ORDER, offset(unit.0) as i32, order, 0, offset(target.0) as i32, 1, pos[0], pos[1], pos[2], 0, 0]);
-    true
+    order(unit, To::Special, Some(target), Some(target.pos()), [0; 2])
 }
-
-/// The relation `orders.GetOrderType` gives the order to help build a unit, or to repair it, for.
-const MODE_HELP: i32 = 8;
-const EFFECT_ACTIVATE: i32 = 245;
 
 /// Orders a builder to help build an unfinished unit, in place of what it was doing. Whether it can.
 pub fn order_help(builder: Unit, unfinished: Unit) -> bool {
-    // SAFETY: the slot reads the two units' records.
-    let order = unsafe { get_order_type(MODE_HELP, builder.0, unfinished.0, core::ptr::null()) };
-    if order == 0 {
-        return false;
-    }
-    publish(&[EFFECT_ADD_ORDER, offset(builder.0) as i32, order, 0, offset(unfinished.0) as i32, 0, 0, 0, 0, 0, 0]);
-    true
+    order(builder, To::Help, Some(unfinished), None, [0; 2])
 }
 
-/// Switches a unit that can be switched on or off.
-pub fn switch(unit: Unit, on: bool) {
-    publish(&[EFFECT_ACTIVATE, offset(unit.0) as i32, 1, on as i32]);
+/// Orders a builder to reclaim a unit, in place of what it was doing: the unit is taken apart, and its ground is free
+/// when it is gone. Whether it can.
+pub fn order_reclaim(builder: Unit, target: Unit) -> bool {
+    order(builder, To::Reclaim, Some(target), None, [0; 2])
 }
 
 /// Orders a mobile builder to build one of a type with its footprint's first cell at `at`, in place of what it was doing.
@@ -838,14 +1166,29 @@ pub fn order_build(builder: Unit, kind: u32, at: Cell) {
     let foot = Def::of_kind(kind).footprint();
     // The middle of the footprint, in world units of 16.16.
     let pos = [(foot.x + 2 * at.x).wrapping_shl(19), 0, (foot.y + 2 * at.y).wrapping_shl(19)];
-    // SAFETY: the slot reads the unit's record and the three words of `pos`.
-    let order = unsafe { get_order_type(MODE_BUILD, builder.0, 0, pos.as_ptr()) };
-    publish(&[EFFECT_ADD_ORDER, offset(builder.0) as i32, order, 0, 0, 1, pos[0], pos[1], pos[2], kind as i32, 1]);
+    order(builder, To::Build, None, Some(pos), [kind as i32, 1]);
 }
 
-/// Adds one of a type to a factory's queue.
-pub fn queue_build(factory: Unit, kind: u32) {
-    publish(&[EFFECT_QUEUE_BUILD, offset(factory.0) as i32, kind as i32, 1]);
+/// Switches a unit that can be switched on or off.
+pub fn switch(unit: Unit, on: bool) {
+    publish(&[UNITS_SET_STATE_BITS, offset(unit.0) as i32, 1, on as i32]);
+}
+
+/// The kind a factory's order to build has in `GIVEN`: no kind of the game's, as nothing asks for it.
+const ORDER_QUEUED: u32 = 0xff;
+
+/// Adds so many of a type to a factory's queue, or takes them out with a number below 0.
+pub fn queue_build(factory: Unit, kind: u32, count: i32) {
+    // The type goes by its name, 32 bytes.
+    let mut words = [ORDERS_QUEUE_BUILD, offset(factory.0) as i32, count, 0, 0, 0, 0, 0, 0, 0, 0];
+    for (i, word) in words[3..].iter_mut().enumerate() {
+        *word = r32(Def::of_kind(kind).0 + L::UnitDef::unitname + 4 * i as u32) as i32;
+    }
+    publish(&words);
+    tell_order(factory, ORDER_QUEUED, None, factory.cell(), [kind as i32, count]);
+    if factory.idle() {
+        give(factory, None, factory.cell(), ORDER_QUEUED, kind);
+    }
 }
 
 /// What the second tier (`tier.rs`) reads of a type.
@@ -894,50 +1237,8 @@ impl MetalRow {
     }
 }
 
-/// The relation `orders.GetOrderType` gives the order to reclaim a unit for (`specs/orders.md`, mode 12), and the
-/// kind of that order (`ReclaimUnit`): on its way to the unit at 0 and 1, as an order to build is.
-const MODE_RECLAIM: i32 = 12;
+/// The kind of the order to reclaim a unit (`ReclaimUnit`).
 pub const ORDER_RECLAIM: u32 = 33;
-
-/// Orders a builder to reclaim a unit, in place of what it was doing: the unit is taken apart, and its ground is free
-/// when it is gone. Whether it can.
-pub fn order_reclaim(builder: Unit, target: Unit) -> bool {
-    // SAFETY: the slot reads the two units' records; with no place given it looks for no feature.
-    let order = unsafe { get_order_type(MODE_RECLAIM, builder.0, target.0, core::ptr::null()) };
-    if order == 0 {
-        return false;
-    }
-    publish(&[EFFECT_ADD_ORDER, offset(builder.0) as i32, order, 0, offset(target.0) as i32, 0, 0, 0, 0, 0, 0]);
-    true
-}
-
-/// What the energy account (`energy_audit.rs`) reads: a unit's account of the second the game last settled
-/// (`specs/economy.md`, `UnitAccount`): what it made, what it asked for, and what it owes and is held back for.
-pub struct Account {
-    pub energy_made: f32,
-    pub energy_asked: f32,
-    pub energy_owed: f32,
-    pub metal_made: f32,
-    pub metal_owed: f32,
-}
-
-impl Unit {
-    pub fn account(self) -> Account {
-        // An account is two ledgers of six floats, energy then metal: made, asked, paid, owed, and the first two
-        // of the second before.
-        let mut ledger = [0f32; 12];
-        // SAFETY: the slot reads the unit's record and writes the twelve floats of `ledger`.
-        unsafe { unit_account(offset(self.0), ledger.as_mut_ptr()) };
-        Account { energy_made: ledger[4], energy_asked: ledger[5], energy_owed: ledger[3], metal_made: ledger[10], metal_owed: ledger[9] }
-    }
-}
-
-impl Def {
-    /// Makes its energy from the wind.
-    pub fn is_wind(self) -> bool {
-        rf(self.0 + L::UnitDef::windgenerator) > 0.0
-    }
-}
 
 /// What the energy rules (`energy.rs`) read of a type.
 impl Def {

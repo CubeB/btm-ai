@@ -2,6 +2,8 @@
 //!
 //! Each switch turns its part off. A part is kept only if the arena finds it better.
 
+use crate::level::level;
+use crate::keep::FOES as TABLE;
 use crate::army::{self, World};
 use crate::game::{self, Def, Player, Unit};
 use crate::sight;
@@ -10,11 +12,7 @@ use crate::sight;
 pub const FOCUS: bool = crate::knob::knob!("FOCUS", 0) != 0.0;
 /// A unit is turned only in a fight: to an armed enemy or the enemy commander, never to a building that cannot fire.
 pub const FOCUS_ARMED_ONLY: bool = crate::knob::knob!("FOCUS_ARMED_ONLY", 0) != 0.0;
-/// The commander fires its D-gun (`dgun`): at 1 when it is in danger, at 2 at any armed enemy in its reach, at 3 it
-/// also walks up to `HUNT` world units to one, while the enemies it sees would take longer than `HUNT_DANGER` ticks
-/// to kill it.
-pub const DGUN: bool = DGUN_LEVEL != 0;
-const DGUN_LEVEL: u32 = crate::knob::knob!("DGUN", 3) as u32;
+/// How far the commander walks to an enemy, and how fast the enemies it sees may be killing it then (`Level::dgun`).
 const HUNT: i32 = crate::knob::knob!("HUNT", 400) as i32;
 const HUNT_DANGER: f32 = crate::knob::knob!("HUNT_DANGER", 450);
 /// The commander walks to an enemy only within this many cells of its base, and an order to fire at an enemy that has
@@ -23,7 +21,7 @@ const LEASH: i32 = crate::knob::knob!("LEASH", 30) as i32;
 
 /// How many of the player's fighting units, and of the enemy's units near them, are looked at in a pass.
 const FIGHTERS: usize = 256;
-const FOES: usize = 256;
+pub const FOES: usize = 256;
 /// An enemy that the fire already given to it kills within this many ticks is not given more.
 const OVERKILL: f32 = 22.0;
 /// A unit keeps its target unless another scores better than this share of it.
@@ -40,7 +38,7 @@ const DANGER: f32 = 300.0;
 const GROUP: i32 = 96;
 
 #[derive(Clone, Copy)]
-struct Foe {
+pub struct Foe {
     unit: Unit,
     pos: [i32; 2],
     health: f32,
@@ -52,16 +50,22 @@ struct Foe {
     assigned: f32,
 }
 
+/// The enemies of a pass: the first `count` of the table `keep::FOES`.
 struct Field {
-    foes: [Option<Foe>; FOES],
     count: usize,
 }
 
-static mut FIELD: Field = Field { foes: [None; FOES], count: 0 };
+impl Field {
+    fn foes(&self) -> impl Iterator<Item = Foe> {
+        TABLE.first(self.count)
+    }
 
-fn field() -> &'static mut Field {
-    // SAFETY: the module runs on one thread, and no call of it is made while another is running.
-    unsafe { &mut *(&raw mut FIELD) }
+    /// Adds to the fire given to an enemy, if it is one of the field.
+    fn assign(&self, unit: Unit, fire: f32) {
+        if let Some((i, foe)) = self.foes().enumerate().find(|(_, foe)| foe.unit == unit) {
+            TABLE.set(i, Foe { assigned: (foe.assigned + fire).max(0.0), ..foe });
+        }
+    }
 }
 
 /// A position in whole world units, x and z.
@@ -89,9 +93,8 @@ fn worth(def: Def, unit: Unit) -> f32 {
 /// Gathers the enemy units within `reach` world units of one of the player's units: with `sight::FOG`, those of them
 /// that one of the player's units sees, which is nearly all of them (a weapon seldom reaches farther than its unit
 /// sees), and what is read of them here is read of a unit in sight.
-fn gather(slot: u32, reach: i32) {
-    let f = field();
-    f.count = 0;
+fn gather(slot: u32, reach: i32) -> Field {
+    let mut f = Field { count: 0 };
     let me = Player::of_slot(slot);
     let mut mine = [[0i32; 2]; FIGHTERS];
     let mut n = 0;
@@ -105,7 +108,7 @@ fn gather(slot: u32, reach: i32) {
     for other in (0..10).filter(|&s| s != slot && !me.allied_with(s) && Player::of_slot(s).live()) {
         for unit in Player::of_slot(other).units() {
             if f.count == FOES {
-                return;
+                return f;
             }
             if !sight::visible(unit) {
                 continue;
@@ -116,19 +119,27 @@ fn gather(slot: u32, reach: i32) {
             }
             let def = unit.def();
             let armed = def.armed() && !unit.unfinished();
-            f.foes[f.count] = Some(Foe {
+            let (attack, defence) = crate::roulette::marks_of(unit);
+            let foe = Foe {
                 unit,
                 pos: at,
-                health: unit.health().max(1) as f32,
+                health: unit.health().max(1) as f32 * defence,
                 worth: worth(def, unit),
-                firepower: if armed { def.steady_firepower() } else { 0.0 },
+                firepower: if armed { def.steady_firepower() * attack } else { 0.0 },
                 armed,
                 commander: def.is_commander(),
                 assigned: 0.0,
-            });
+            };
+            TABLE.set(f.count, foe);
             f.count += 1;
         }
     }
+    f
+}
+
+/// What one of the player's units deals, with the marks it may have (`roulette`).
+fn firepower(unit: Unit) -> f32 {
+    unit.def().steady_firepower() * crate::roulette::marks_of(unit).0
 }
 
 /// What it is worth firing at a foe for a unit of `firepower`: lower is better. None when the fire already given to it
@@ -146,27 +157,22 @@ fn score(foe: &Foe, firepower: f32, own: bool) -> Option<f32> {
 /// least health left for the fire given to it with this unit's own, for its worth. An enemy the fire already given to
 /// it kills is left. A unit is turned at most once a pass (a second), and only for a target clearly better than its
 /// own; when its target dies its order ends and the army gives it one again.
-fn focus(slot: u32) {
+fn focus(slot: u32, f: &Field) {
     let me = Player::of_slot(slot);
-    let f = field();
-    let foes = &mut f.foes[..f.count];
     // The fire of the units that keep their target is counted first, so that the others see it.
     for unit in me.units().filter(|u| army::is_fighter(u.def()) && !u.unfinished()) {
         if let Some(t) = unit.order_target() {
-            if let Some(foe) = foes.iter_mut().flatten().find(|foe| foe.unit == t) {
-                foe.assigned += unit.def().steady_firepower();
-            }
+            f.assign(t, firepower(unit));
         }
     }
     for unit in me.units().filter(|u| army::is_fighter(u.def()) && !u.unfinished()) {
         let def = unit.def();
-        let (reach, fp) = (def.steady_range() + MARGIN, def.steady_firepower());
+        let (reach, fp) = (def.steady_range() + MARGIN, firepower(unit));
         let at = place(unit);
         let current = unit.order_target();
         let mut best: Option<(f32, usize)> = None;
         let mut kept: Option<f32> = None;
-        for (i, foe) in foes.iter().enumerate() {
-            let Some(foe) = foe else { continue };
+        for (i, foe) in f.foes().enumerate() {
             if !within(at, foe.pos, reach) {
                 continue;
             }
@@ -175,7 +181,7 @@ fn focus(slot: u32) {
             if FOCUS_ARMED_ONLY && !own && !foe.armed && !foe.commander {
                 continue;
             }
-            let Some(s) = score(foe, fp, own) else { continue };
+            let Some(s) = score(&foe, fp, own) else { continue };
             if own {
                 kept = Some(s);
             }
@@ -184,14 +190,14 @@ fn focus(slot: u32) {
             }
         }
         let Some((s, i)) = best else { continue };
-        let foe = foes[i].as_mut().unwrap();
+        let foe = TABLE.get(i);
         if current == Some(foe.unit) || kept.is_some_and(|k| s >= k * KEEP) {
             continue;
         }
         if game::can_attack(unit, foe.unit) && game::order_attack_unit(unit, foe.unit) {
-            foe.assigned += fp;
-            if let Some(old) = current.and_then(|c| foes.iter_mut().flatten().find(|o| o.unit == c)) {
-                old.assigned = (old.assigned - fp).max(0.0);
+            f.assign(foe.unit, fp);
+            if let Some(old) = current {
+                f.assign(old, -fp);
             }
         }
     }
@@ -200,7 +206,7 @@ fn focus(slot: u32) {
 /// The commander fires its D-gun when the enemies it sees would kill it within `DANGER`: at the enemy in its reach whose
 /// group puts most fire on it, never at the enemy commander, and never while the enemy commander is within the blast of
 /// either commander's death.
-fn dgun(slot: u32, world: &World) {
+fn dgun(slot: u32, world: &World, f: &Field) {
     let me = Player::of_slot(slot);
     let Some(commander) = me.units().find(|u| u.def().is_commander() && !u.unfinished()) else { return };
     let def = commander.def();
@@ -222,27 +228,24 @@ fn dgun(slot: u32, world: &World) {
     if me.energy() < energy {
         return;
     }
-    let f = field();
-    let foes = &f.foes[..f.count];
     let sight = def.sight().max(range);
-    let threat: f32 = foes.iter().flatten().filter(|foe| foe.armed && within(at, foe.pos, sight)).map(|foe| foe.firepower).sum();
+    let threat: f32 = f.foes().filter(|foe| foe.armed && within(at, foe.pos, sight)).map(|foe| foe.firepower).sum();
     let health = commander.health() as f32;
-    if DGUN_LEVEL < 2 && threat * DANGER < health {
+    if level().dgun < 2 && threat * DANGER < health {
         return;
     }
     // At will, only armed enemies are fired at; a few of them are walked up to, a wave is not.
-    let reach = range + if DGUN_LEVEL >= 3 && !leashed && threat * HUNT_DANGER < health { HUNT } else { MARGIN };
-    let blast = foes
-        .iter()
-        .flatten()
+    let reach = range + if level().dgun >= 3 && !leashed && threat * HUNT_DANGER < health { HUNT } else { MARGIN };
+    let blast = f
+        .foes()
         .filter(|foe| foe.commander)
         .any(|foe| within(at, foe.pos, def.death_blast().max(foe.unit.def().death_blast()).max(range + GROUP)));
     if blast {
         return;
     }
     let mut best: Option<(f32, Unit)> = None;
-    for foe in foes.iter().flatten().filter(|foe| !foe.commander && (DGUN_LEVEL < 2 || foe.armed) && within(at, foe.pos, reach)) {
-        let group: f32 = foes.iter().flatten().filter(|o| o.armed && within(o.pos, foe.pos, GROUP)).map(|o| o.firepower).sum();
+    for foe in f.foes().filter(|foe| !foe.commander && (level().dgun < 2 || foe.armed) && within(at, foe.pos, reach)) {
+        let group: f32 = f.foes().filter(|o| o.armed && within(o.pos, foe.pos, GROUP)).map(|o| o.firepower).sum();
         if group > 0.0 && best.is_none_or(|(b, _)| group > b) {
             best = Some((group, foe.unit));
         }
@@ -255,15 +258,15 @@ fn dgun(slot: u32, world: &World) {
 
 /// One pass for a player, after the army's.
 pub fn pass(slot: u32, world: &World) {
-    if !FOCUS && !DGUN {
+    if !FOCUS && level().dgun == 0 {
         return;
     }
     // The longest reach that matters: a unit's weapon or the commander's sight, with the margin.
-    gather(slot, 800);
+    let field = gather(slot, 800);
     if FOCUS {
-        focus(slot);
+        focus(slot, &field);
     }
-    if DGUN {
-        dgun(slot, world);
+    if level().dgun != 0 {
+        dgun(slot, world, &field);
     }
 }

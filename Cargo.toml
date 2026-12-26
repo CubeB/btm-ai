@@ -1,12 +1,16 @@
 [package]
 name = "ai_plus"
-version = "0.1.0"
+version = "1.1.0"
 edition = "2021"
 publish = false
-description = "An opt-in computer player for btm: a mod the core loads from a file beside the game's own ai module"
+description = "A computer player for btm, as a mod"
 
 [lib]
 crate-type = ["cdylib"]
+
+[features]
+# The import `Log`, for the debug numbers: build.sh sets it with the knobs DEBUG and AUDIT.
+log = []
 
 [profile.release]
 panic = "abort"

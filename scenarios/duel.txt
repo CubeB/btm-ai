@@ -1,5 +1,3 @@
-# Two computer players on a land map (ground units must be able to reach each other). Run it with the mod playing slot 1:
-#   core play --game DIR ai_plus/scenarios/duel.txt --out OUT --ai ai_plus/ai_plus.wasm --ai-players 1 --report 6000
 ticks 30000
 game_type 2
 map Painted Desert

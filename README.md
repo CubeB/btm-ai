@@ -1,109 +1,189 @@
-# ai_plus
+# AI Plus
 
-An opt-in computer player. It is not one of the game's modules and is not judged against the original: the core loads it
-from a file as a computer-player mod (`core/src/play/aimod.rs`), beside the `ai` module, and it plays for the computer
-players it is given. With no mod named, a run is what it was.
+A stronger computer player for [btm](https://github.com/ozgb/btm), as a mod. It plays for every computer player of a
+skirmish or multiplayer match in place of the game's own. A campaign mission is left as it is.
 
-    sh ai_plus/build.sh                                  # ai_plus/ai_plus.wasm; the tools of playtest/README.md
-    btm-playtest --game DIR --ai-mod ai_plus/ai_plus.wasm    # every computer player
-    btm-playtest --game DIR --ai-mod ai_plus/ai_plus.wasm --ai-mod-players 1,3
+In short: it opens with an extractor, an energy building and a vehicle plant; makes the factory's best fighting unit only
+(Flashes); sends three of them to raid the enemy's extractors and keeps them clear of its commander and towers; builds an
+aircraft plant and three bombers, and anti-air when the enemy flies; fires the commander's D-gun at any armed enemy it can
+reach; and sends the rest of its army in waves at the enemy's buildings, and at its commander when the wave is strong enough.
+Against the game's own computer player, at the level `Hard`, it won 46 of 48 matches and lost none; 2 had not ended after 30000
+ticks (eight land maps, three seeds, both seats, 2026-12-25). As a patch to btm's core it won 43 of the same 48 and lost none,
+so nothing was lost by making it a mod.
 
-What it does today, in short: it opens with two extractors, two energy buildings and a vehicle plant; makes the
-factory's best fighting unit only (Flashes); sends three of them to raid the enemy's extractors and keeps them clear
-of its commander and towers; builds an aircraft plant and three bombers, and anti-air when the enemy flies; fires
-the commander's D-gun at any armed enemy it can reach; and sends the rest of its army in waves at the enemy's
-buildings, and at its commander when the wave is strong enough. Against the game's own computer player it wins 30
-matches of 32 and draws two, in ten minutes on average.
+It is not written to a behavioural spec and reproduces nothing of the original game's computer player.
 
-**Levels.** `sh ai_plus/levels.sh` builds four of them from `levels.txt`, each the mod with some of its knobs set:
-`ai_plus_hard.wasm` (everything: the same as `ai_plus.wasm`), `ai_plus_fair.wasm` (as hard, but knowing of the enemy
-only what its own units and radars have seen), `ai_plus_normal.wasm` (no bombers, no raiders, the D-gun only when the
-commander is in danger) and `ai_plus_easy.wasm` (no D-gun, no towers, a strike on the commander only by a wave of
-twelve). A level is easier by what the player does, never by what it is given. Measured (32 matches, 17 minutes):
-easy wins 29 against `ai` and loses none; normal wins 15 and loses 4 against easy; hard wins 6 and loses 4 against
-normal with 21 not ended (its bombers come at about the eleventh minute); fair is level with normal.
+## Playing with it
 
-## How a mod is called
+It needs btm 0.4.0 or later, which has the hook `AllowComputerPlay`; 0.3.1 refuses it. `mod/` is the mod: a folder with
+`mod.json`, its page `README.md`, and the built `ai_plus.wasm`. Everyone in a match needs the same build, as with any match mod.
+In btm-lobby the host adds it to the room, and everyone gets it. From the folder:
 
-The `ai` module stays loaded and keeps the records it owns (`PlayerAI`, the squad manager, the squads), which the profile
-load, the state hash and the human players' groups read. For a player the mod plays for:
+    btm-playtest --game DIR --mod-dir mod
+    btm-playtest --game DIR --mod-dir mod --mod-setting 1:level=Normal
 
-| Call | What happens |
+**Factory Roulette.** With [Factory Roulette](https://github.com/HectorBailey/btm-factory-roulette) in the match too, the mod
+plays by its rules: it builds from its factories' slots only, pays for its rolls, and puts away or discards what it rolls (see
+"Factory Roulette" below). The two can be loaded in either order.
+
+**Levels.** The mod has one setting, `level`. A level is easier by what the player does, never by what it is given:
+
+| Level | What it does |
 | --- | --- |
-| `ai.CreatePlayerAI` | `ai`'s own, then the mod's `AiModCreate(player)` |
-| `ai.UpdatePlayerAI` | the mod's `AiModUpdate(player)` in its place, each tick |
-| `ai.UpdateSquads` | `ai`'s own with the player shown as a human for the length of the call: the weapons' retargeting pass runs, the squad timers do not |
-| `ai.DestroyPlayerAI` | the mod's `AiModDestroy(player)`, then `ai`'s own |
+| `Hard` | everything; the one it has when none is chosen |
+| `Fair` | as hard, but it knows of the enemy only what its own units and radars have seen |
+| `Normal` | no bombers and no raiders, and the D-gun only when the commander is in danger |
+| `Easy` | as normal, with no D-gun, no gun towers, and a strike on the commander only by a wave of twelve |
 
-Every other call, and every event of `ai`'s inbox, is `ai`'s as before. One of those events works against the mod:
-on `REACT_TO_ATTACK` (`specs/ai.md`) `ai` publishes `STOP` for a computer player's commander, so each hit on the
-commander ends the order the mod gave it, and under fire it neither builds nor walks home.
+Every level is stronger than the game's own computer player. Over four maps, one seed and both seats (8 matches each), `Easy`
+won 8, `Normal` 6 and `Fair` 6; none lost, and the other 4 had not ended after 30000 ticks. `Hard` against `Normal`, on two of
+the maps, won 1 of 4, and the other 3 had not ended. These are too few to rank the levels by. What a level changes is what a
+person has to deal with, and none has been measured against people.
 
-A mod is a WASM module linked at base 65536 with a window of 131072 bytes and a function table of its own. It exports the
-three functions above and, if it wants them written before each call, the data words `g_game`, `g_simGlobals`, `g_extTdf`
-and `g_blockBase`. It may import any slot a module may. What it publishes is routed as `ai`'s, so it can publish the kinds
-`ai` can and no others: the three targeting intents, `ADD_ORDER`, `QUEUE_BUILD`, `STOP`, `ACTIVATE` and `SET_STATES`.
-A mod that exports `g_ownOrders`, not 0, has `REACT_TO_ATTACK` kept from `ai` for its units, as this one does.
+## Building it
+
+    BTM=PATH sh build.sh           # PATH is a checkout of ozgb/btm, for its tools folder; writes mod/ai_plus.wasm
+
+It needs a Rust toolchain with the target `wasm32-unknown-unknown`, `wasm-ld` and Python 3. `mod/mod.json` is written by hand
+but for the module's digest and imports, which `pack.py` fills in. `src/layout.rs` holds the offsets of the game's records that
+the mod reads; `python layout.py PATH` writes it anew from a btm checkout, after a use of a new field.
+
+## How it works as a mod
+
+The module answers two of btm's hooks (`specs/hooks.md` there):
+
+| Hook | What the mod does |
+| --- | --- |
+| `AllowComputerPlay` | says no for each player it plays for: `ai` then gives that player's units no orders, builds nothing for it, and does not stop its commander when it is hit |
+| `GameFrame` | every third tick, the turn of one player: each is looked at once in 30 ticks, a second of the game, and no two in the same tick |
+
+It reads the game's records from the shared memory, and asks for changes with `hooks.Send`: `ORDERS_ADD`,
+`ORDERS_QUEUE_BUILD` and `UNITS_SET_STATE_BITS`, the ones that `ai`'s own orders become.
+
+What a handler module may not do shaped the rest:
+
+- **It keeps nothing between two calls but its store** (`src/keep.rs`). Its own memory is in no saved game and is compared
+  between no machines. So a turn begins by clearing the stack and the tables of a turn and by loading what is kept, and ends by
+  saving it. The surveys of the map, and the enemies seen, are read where they lie in the store.
+- **It can call none of the game's modules.** Which order a unit gets for a target (`Unit::order_kind`) and where a building can
+  stand (`Def::site_metal`) are written here, from btm's `specs/orders.md`, `specs/units.md` and `specs/map.md`.
+- **What it sends is done after the call.** So the orders given in a turn are remembered for the rest of it (`GIVEN` in
+  `src/game.rs`): a unit that has just been given an order is not free for the next part of the turn.
+- **Its data and its stack share 32768 bytes.** `pack.py` refuses a build whose data leaves the stack less than 17 KB of them.
+  The most a turn used, over 27000 ticks on four maps at `Hard` and `Fair`, was 9708 bytes, and with Factory Roulette 10448 (9000 ticks on
+  one map).
+- **A call has a budget of steps** (`fuel_budget` in `mod.json`), and a mod that runs out of it is dropped for the match. The
+  costliest call is the survey of the map in a player's first turn: 15.8 million steps on Seven Islands (1278 by 1272 cells),
+  the largest map tried. No later turn on that map or two others cost more than its survey; on the fourth, Gods of War, the
+  costliest took 6.9 million. The budget is 500 million.
+
+Two of the rules written here are the game's own: which order a unit gets, and where a building can stand. They were compared
+with btm's functions during matches, in the patched build: 890,000 orders on five maps and 13 million sites on four, with no
+difference. A match of 9000 ticks in which the mod's memory was put back to its first state before every call came out the same as
+one in which it was not. In a network match of 18000 ticks between two copies of btm on one PC, both had the same units, metal,
+energy and losses at every report.
+
+## Factory Roulette
+
+With that mod the factories of the two levels of each side (the hovercraft and seaplane platforms and the gantry are as they
+were) have no fixed list of units. All the factories of a type that a player has share up to five slots. They start with the
+construction unit and one plain unit; a Roll gives a random unit, with random marks, to put in a slot or discard, and a Buy
+opens the next slot and rolls once. The roulette asks nothing of a computer player and leaves the builds it queues alone, so
+before `src/roulette.rs` this mod went on building Flashes that nobody had rolled.
+
+**Talking to it.** The roulette's panel tells its match half what a player clicked by queueing, in a factory, an impossible
+number of the first unit on the type's list: `what << 6 | number`, where `what` is a slot (1 to 5, 6 for the construction unit),
+7 a roll, 8 a buy, 9 to keep and 10 to discard. The mod sends the same with `ORDERS_QUEUE_BUILD`, one to a factory in a tick. It
+reads what the slots hold, and the marks of each unit, from the roulette's store, which any mod of a match may read
+(`hooks.FindMod`, `hooks.Store`).
+
+**What it decides**, once a second for each type of factory it has:
+
+- **What was rolled** goes where the slots together are good for most, or is discarded when that is nowhere. What a unit is good
+  for is its worth (as below, "What the units are worth"), times what its marks do to its damage, rate of fire, armour and repair, for
+  its cost: Scrap costs 30% of the metal, and as much of the factory's time. Anti-air units count while the enemy has had aircraft,
+  and bombers for an aircraft plant. A construction unit is kept if it is better than the one there.
+- **Whether to roll or to buy a slot.** It works out how good the slots would be after a roll, as a mean over every unit, tier and
+  set of marks with their odds, and weighs the gain on the metal it will spend on units in the next five minutes against the price.
+  So it rolls more as its income grows and as its slots are worse, and stops when they are good. It buys a slot when a second kind
+  of unit is wanted beside the first, as an anti-air unit.
+- **What to build.** The slots' units, as it otherwise chooses among a factory's list.
+- **Which factory.** The one whose slots are, or are likely to be, the best for its price. That is a Kbot lab first, whose
+  plain unit fights (a Peewee, an A.K.), before a vehicle plant's scout; and then another of the type it has rolled for, as they
+  share the slots. An aircraft plant waits until 12 metal a second come in, since its bomber has to be rolled for.
+- **Strength.** The marks of its own units, and of the enemy units it knows of, count when it compares forces and picks targets.
+
+**When it does not know the version.** This is written for the roulette's 0.10.2 and 0.11.0, from what they do, and the numbers in
+`src/roulette.rs` are theirs. If the store has another size, holds something the mod cannot read, or a message is not answered within
+a second, the mod takes the message back and plays on as if the roulette were not there. A new version of the roulette is worth a
+look at `LISTS`, `CHANCE`, `LOW`, `HIGH` and the prices.
+
+**Measured** (2026-12-25). In two watched matches every unit made came from a slot; the players kept, replaced and discarded
+rolls, bought a second slot for an anti-air unit once the enemy flew, and rolled for their bomber. Without the roulette a match of
+9000 ticks was the same, report for report, as with the build before. **That rolling wins matches has not been shown.** Against the
+same build that never rolls (`KNOB_ROULETTE_HORIZON=0`, so it makes only the plain units it starts with), on eight maps in both seats,
+none of the 16 matches had ended after 30000 ticks, and by armed units and income the build that rolls stood slightly behind (0.453,
+where 0.5 is even). The knobs `ROULETTE_*` in `src/roulette.rs` are first guesses, not tuned. To play such a run:
+
+    python arena.py run NAME --mod A --vs B --also PATH      # PATH is the roulette's folder, factory-roulette/
 
 ## Comparing computer players
 
-`core play` runs a scenario with no window. For comparing computer players it takes:
-
-- `--report N`: lines for each player every N ticks and at the end: what it has, what it has made and lost, and its
-  units by type.
-- `--ai-mod2 FILE --ai-mod2-players N`: a second mod, which plays for its slots in place of the first, for a match of
-  one build against another. Both are linked at the same place, so the core keeps the window of the one that is not
-  running aside and swaps the two.
-- `--defs`: a line for each unit type the game has loaded, and one for the map's wind, before the first tick.
-
-`g_debug`, sixteen numbers the mod exports, is printed by `--report` as they are: a place to put what is being worked on.
-Built with the knob `AUDIT`, the mod puts the builders' account there and nothing else (`src/audit.rs`): what the
-commander and the first two constructors are doing at each pass, the order the pass gave, and how each order that ended
-came out. `audit.py` adds it up from a run that reports every pass (see "Where the builders' time goes"):
-
-    KNOB_AUDIT=1 sh ai_plus/build.sh
-    core play ... --ai-mod ai_plus/ai_plus.wasm --ai-mod-players 0 --ai-mod2 ai_plus/ai_plus.wasm --ai-mod2-players 1 --report 30 2> LOG
-    python3 ai_plus/audit.py LOG              # a player's account; --orders lists every order
-    python3 ai_plus/audit.py --sum LOG ...    # a row a player and one for all
-
-Built with the knob `ENERGY_AUDIT`, it puts the energy account there instead (`src/energy_audit.rs`): the last second
-of the player's energy as the game settled it, by what made it and what asked for it. `energy_audit.py` adds that
-up (see "Where the energy goes").
+btm's match runner, `core play`, runs a scenario with no window. Built with the feature `mods` it takes mods as the game does.
+`referee/` is a second mod, for these runs only. It changes nothing, and prints a line for each player every so many ticks and
+at the end: what it has, what it has made and lost, and with its setting `units` its units by type.
 
 A run with fixed seeds is the same every time, but one match says little: a small change to the mod changes a whole
 match. A change is judged over many matches, by `arena.py`:
 
-    cargo build --release --features jit --manifest-path core/Cargo.toml --target-dir core/target-jit   # once
-    export TA_GAME=DIR
-    python ai_plus/arena.py run NAME --knobs WAVE_SIZE=8 --vs ref     # builds with the knob, 64 matches against the build ref
-    python ai_plus/arena.py cmp NAME OTHER                            # two runs, match by match, with a sign test
-    python ai_plus/arena.py show NAME [MAP SEED SEAT]                 # a run's matches, or one match minute by minute
-    python ai_plus/arena.py list
+    (cd BTM/core && cargo build --release --locked --features mods --bin core)     # once
+    export BTM=PATH TA_GAME=DIR
+    python arena.py run NAME                              # the source as it is, 64 matches against the game's own player
+    python arena.py run NAME --knobs WAVE_SIZE=8 --vs REF     # built with the knob, against the kept build REF
+    python arena.py cmp NAME OTHER                        # two runs, match by match, with a sign test
+    python arena.py show NAME [MAP SEED SEAT]             # a run's matches, or one match minute by minute
+    python arena.py list
 
 **Against what.** The mod is judged against its own last build, in both seats, and not against `ai`: it has not lost to
-`ai` since 2026-12-19 and wins three matches in four early, so a change shows there only as a win or two in 72, which
-is less than a run varies by. Of five changes measured against `ai` on 2026-12-21 none could be told from the build
-without it; against the build without it, the first one tried (the burst's shots, below) won 31 matches and lost 8.
-`arena.sh` still plays the mod against `ai`, as a check that a change has not made it lose there.
+`ai` since 2026-12-19, so a change shows there only as a win or two in 72, which is less than a run varies by. Of five changes
+measured against `ai` on 2026-12-21 none could be told from the build without it; against the build without it, the first one
+tried (the burst's shots, below) won 31 matches and lost 8.
 
 **Over what.** Sixteen land maps on which the two sides meet inside a match (found by playing the mod against itself
-on every map the game has), two seeds, both seats: 64 matches, about two minutes on 14 cores with the compiled core
-(1.6 times the interpreter's speed, with the same results). More seeds add little: a seed changes a match on the same
+on every map the game has), two seeds, both seats: 64 matches. More seeds add little: a seed changes a match on the same
 map and seat only slightly. One run's score (a win 1, a match not ended a half) is right to about 0.06 either way,
 so a score between 0.45 and 0.6 is run again on more seeds before it is believed.
 
 **A knob** is a constant that can be set when the mod is built (`src/knob.rs`): `KNOB_WAVE_SIZE=8 sh build.sh`. A
 change goes behind one, off, and is turned on by default when it has won. With no knob set a build is the mod as it
 is, which a refactor is checked by: a build that plays as the one before gives exactly mirrored results against it,
-as many won as lost.
+as many won as lost. The knobs that a level sets (`FOG`, `AIR`, `RAID`, `DGUN`, `TOWERS_MOST`, `STRIKE`) change the
+level `Hard`, and the other levels where those do not set them.
 
-Built with the knob `ARMY_TRACE`, the mod puts the army's account there (`army::trace`): how many fighting units
-the player has on the ground, on the water and in the air, whether a wave is out and the land is taken for split
-and by which survey, the target and how far the wave's nearest unit and its units on average are from it, where
-that unit is, and the units at home, with the air arm and with the raid. It is what "Where the armies do not meet"
-was read from.
+**Looking inside.** A build with one of these knobs writes to the terminal (`Log`), and plays as one without:
 
-`units.py` reads the lines of `--defs` and rates each unit type (see "What the units are worth").
+| Knob | What is written |
+| --- | --- |
+| `DEBUG` | after each turn sixteen numbers that the parts of the mod put there, and the most of the stack it used |
+| `ORDERS`, with `DEBUG` | each order as it is given |
+| `ARMY_TRACE`, with `DEBUG` | in the sixteen numbers, the army's account (`army::trace`): how many fighting units there are on the ground, on the water and in the air, whether a wave is out, whether the land is taken for split and by which survey, the target and how far the wave is from it |
+| `AUDIT` | in the sixteen numbers, the builders' account (`src/audit.rs`): what the commander and the first two constructors are doing at each turn, the order it gave, and how each order that ended came out |
+
+`audit.py` adds the builders' account up (see "Where the builders' time goes"):
+
+    python arena.py run NAME --knobs AUDIT=1 --report 30 --maps "Greenhaven" --seeds 1
+    python audit.py results/NAME/logs/*.log              # a player's account; --orders lists every order
+    python audit.py --sum results/NAME/logs/*.log        # a row a player and one for all
+
+`units.py` rates each unit type (see "What the units are worth"), from the types that the referee prints with its setting `defs`.
+
+## From here on: how it came to play as it does
+
+What follows was written from 2026-12-18 to 2026-12-24, while the mod was a patch to btm's core. The rules it describes are the
+mod's, and the numbers were measured with that build. Three things in it are no more: the core patch with its flags (`--ai-mod`,
+`--report`, `--defs`), its window of 131072 bytes, and the energy account (`ENERGY_AUDIT`), which read the economy through a
+module that a mod cannot call. A level was a build with its knobs set, and is now the setting. Where it names `FOG`, that is the
+level `Fair`. The patch and the energy account are in this repository's history, at 4016602.
 
 ## What it does
 
@@ -1422,6 +1502,8 @@ gets nothing when it is the commander on its way home, though another is idle; a
 
 ## Where the energy goes
 
+(Measured with the energy account, which the mod no longer has: see "From here on".)
+
 The mod against itself on four maps (seed 1, both players, to tick 30000, 16 minutes 40; Ashap Plateau ended at
 27180), by the energy account (`ENERGY_AUDIT`, `src/energy_audit.rs`), from 2026-12-22. The account reads, after each
 pass, every unit's own account of the second the game last settled (`economy.UnitAccount`: what the unit made, what
@@ -1714,3 +1796,12 @@ to put right, not as a rule to add: of the rules made from readings, none has wo
 Its design follows the skirmish AI of RWE (`src/rwe/ai/`), written by this project's own developers, as a rewrite and not
 a port. Two parts of that repository are never read for it: `src/rwe/ai/classic/`, and the sections of its design document
 that describe the original's computer player.
+
+RWE is under the GPL-3. This is a rewrite by someone who read that AI's source, and not a clean-room one. The parts that
+are not in RWE's AI (the commander's D-gun, raiders, bombers and anti-air, sea play, playing from what has been seen, the second
+tier) were written from 2026-12-21 on, from the game's own unit data and from reading the mod's matches. Design write-ups of
+other games' computer players were read for ideas; no code of any other project is here. The offsets in `src/layout.rs` are copied
+from btm, which is under the MIT License (`LICENSE-btm`).
+
+What was on this repository's `main` before the mod, a clean-room AI library written from a behavioural spec, is kept whole on
+the branch `spec-library`.

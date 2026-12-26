@@ -149,6 +149,11 @@ struct Seen {
 const NOTHING: Seen = Seen { base: f32::MAX, factory: None, ordered: false, buildable: None, constructors: 0, builder: None, project: None, calm: false, quiet: false, broken: false, behind: false, ahead: false, saving: 0.0 };
 static mut SEEN: Seen = NOTHING;
 
+/// Forgets what a pass before this one left in the window.
+pub fn begin() {
+    set(NOTHING)
+}
+
 fn seen() -> Seen {
     // SAFETY: the module runs on one thread, and the record is written only by `look` and `pass`, which have returned.
     unsafe { (&raw const SEEN).read() }

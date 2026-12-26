@@ -44,17 +44,35 @@ struct Held {
 }
 
 const NOBODY: Held = Held { number: 0, kind: 0, at: Cell { x: 0, y: 0 }, class: 0, target: 0 };
-static mut HELD: [[Held; BUILDERS]; 10] = [[NOBODY; BUILDERS]; 10];
+/// Of the player of the pass in hand.
+static mut HELD: [Held; BUILDERS] = [NOBODY; BUILDERS];
+
+pub const KEPT: usize = if ON { size_of::<[Held; BUILDERS]>() } else { 0 };
+
+pub fn kept() -> crate::keep::Kept {
+    if ON { crate::keep::Kept::of(&raw mut HELD) } else { crate::keep::Kept::NONE }
+}
+
+/// A new match.
+pub fn forget() {
+    // SAFETY: the module runs on one thread.
+    unsafe { HELD = [NOBODY; BUILDERS] }
+}
 static mut WORDS: [u32; 16] = [0; 16];
+
+/// Forgets what a pass before this one left in the window.
+pub fn clear() {
+    *words() = [0; 16];
+}
 
 fn words() -> &'static mut [u32; 16] {
     // SAFETY: the module runs on one thread, and no two of these references are held at once.
     unsafe { &mut *(&raw mut WORDS) }
 }
 
-fn held(slot: u32) -> &'static mut [Held; BUILDERS] {
+fn held(_slot: u32) -> &'static mut [Held; BUILDERS] {
     // SAFETY: as `words`.
-    unsafe { &mut (*(&raw mut HELD))[slot as usize % 10] }
+    unsafe { &mut *(&raw mut HELD) }
 }
 
 pub fn class_of(want: Want) -> u32 {

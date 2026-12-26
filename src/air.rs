@@ -1,6 +1,6 @@
 //! The air arm of a player, and its answer to an enemy's.
 //!
-//! **Bombers** (`AIR`). On a map where the ground units reach the enemy, a player that has its first factory and some
+//! **Bombers** (`Level::air`). On a map where the ground units reach the enemy, a player that has its first factory and some
 //! fighting units builds an aircraft plant as its second factory, and the plant makes bombers and nothing else. The
 //! bombers are no part of the wave: they are sent at what the enemy's economy stands on (its extractors, its energy
 //! buildings, its constructors) wherever no anti-air weapon reaches, and at the enemy commander with the bombers the
@@ -18,7 +18,7 @@
 //!
 //! A bomber is an aircraft whose first weapon is dropped from above, and an anti-air weapon one that tracks its target
 //! or fires at aircraft only (`Def::bomb`, `Def::anti_air`): the types are told apart by their definitions, as
-//! everywhere. The enemy's units are read from the game's records, as the army reads them; or, with `sight::FOG`,
+//! everywhere. The enemy's units are read from the game's records, as the army reads them; or, with `Level::fog`,
 //! the air arm goes by what the player has seen (`sight::enemy`). The bombers' targets are then the buildings it
 //! remembers and the constructors and commanders it has seen in the last half minute; the anti-air weapons they keep
 //! clear of are the towers it remembers and the anti-air units it has seen in the last five minutes; the commander
@@ -32,14 +32,14 @@
 //!
 //! Both are off unless built with their knob, and with both off nothing here does anything.
 
+use crate::level::{fog, level};
 use crate::army::{self, World};
 use crate::game::{self, Cell, Def, Player, Unit};
 use crate::knob::knob;
 use crate::plan;
+use crate::roulette::Offer;
 use crate::sight;
 
-/// The bombers a player keeps, made again as they are lost (0: no air arm).
-pub const AIR: u32 = knob!("AIR", 3) as u32;
 /// The fighting units on the ground a player has had at once before its aircraft plant is wanted. A plant costs
 /// eight of them: with none first the economy stops for it, and after six the bombers come too late for the match.
 const AIR_AFTER: u32 = knob!("AIR_AFTER", 3) as u32;
@@ -115,10 +115,10 @@ const AIR_BRAVE: u32 = knob!("AIR_BRAVE", 6) as u32;
 const WAY: i32 = 24;
 /// A building that is there for its energy gives at least this much (as the plan's `ENERGY_WORTH`).
 const ENERGY_WORTH: f32 = 10.0;
-/// With `sight::FOG`: an anti-air unit is taken to be where it was last seen for this long, in ticks (five minutes;
+/// With `Level::fog`: an anti-air unit is taken to be where it was last seen for this long, in ticks (five minutes;
 /// a tower for as long as it is remembered): they stand at a base, and a bomber does not come near enough to look.
 const GUN_WARY: u32 = 9000;
-/// With `sight::FOG`: where a bomber lost health with no anti-air weapon known to reach it, one that has not been
+/// With `Level::fog`: where a bomber lost health with no anti-air weapon known to reach it, one that has not been
 /// seen is taken to stand, with this reach in cells (that of a first tier's tower, 700 world units), for
 /// `UNSEEN_FOR` ticks (ten minutes).
 const UNSEEN_REACH: i32 = 44;
@@ -126,16 +126,16 @@ const UNSEEN_FOR: u32 = knob!("AIR_UNSEEN", 18000) as u32;
 /// The places kept where a bomber was fired at, and the bombers whose health is kept from pass to pass.
 const UNSEEN: usize = 4;
 const WATCHED: usize = 8;
-/// With `sight::FOG`: an enemy aircraft counts among those the enemy has for this long after it was last seen, in
+/// With `Level::fog`: an enemy aircraft counts among those the enemy has for this long after it was last seen, in
 /// ticks (three minutes): one that has flown out of sight is not gone.
 const CRAFT_FOR: u32 = 5400;
-/// With `sight::FOG`: the tick (eight minutes) from which the enemy is taken to have an aircraft, seen or not, where
+/// With `Level::fog`: the tick (eight minutes) from which the enemy is taken to have an aircraft, seen or not, where
 /// the player would fly itself; and from when the player has begun a bomber of its own, if that is sooner (0: only
 /// when one is seen). An enemy's first bomber is seen when it drops its first bombs, the towers stand some minutes
 /// after that, and the constructors that would build them are what it bombs: what the player does itself at this
 /// point of a match it expects of its enemy.
 const EXPECT: u32 = knob!("AIR_EXPECT", 14400) as u32;
-/// With `sight::FOG`: the bomber that goes to look keeps this many cells from where an enemy started: where the
+/// With `Level::fog`: the bomber that goes to look keeps this many cells from where an enemy started: where the
 /// anti-air weapons of a base reach, seen or not.
 const LOOK_OUT: i32 = 54;
 
@@ -150,10 +150,10 @@ pub struct Memory {
     most: u32,
     /// The bombers that have come to the last leg of their run, by their place in the unit table; 0 is none.
     run: [u32; BOMBERS],
-    /// With `sight::FOG`: the health each bomber had at the last pass, by its place in the unit table (0 is none);
+    /// With `Level::fog`: the health each bomber had at the last pass, by its place in the unit table (0 is none);
     /// where bombers were fired at by weapons not seen, and when; and the bomber that goes to look.
     watched: [(u16, u16); WATCHED],
-    /// With `sight::FOG`: the enemy's aircraft that have been seen, by their places in the unit table, and when each
+    /// With `Level::fog`: the enemy's aircraft that have been seen, by their places in the unit table, and when each
     /// was last seen, and one more; 0 for none.
     craft: [(u16, u32); WATCHED],
     unseen: [Option<(Cell, u32)>; UNSEEN],
@@ -250,11 +250,17 @@ struct Seen {
     guns_wanted: u32,
     /// The most armed aircraft the enemy has had at once (`Memory::most`).
     most: u32,
-    /// The bombers the player keeps: `AIR`, or `AIR_SPLIT` where the land has been found split.
+    /// The bombers the player keeps: `Level::air`, or `AIR_SPLIT` where the land has been found split.
     keep: u32,
 }
 
-static mut SEEN: Seen = Seen { plant_wanted: false, energy_wanted: false, bombers: 0, guns: 0, guns_wanted: 0, most: 0, keep: 0 };
+const NOTHING: Seen = Seen { plant_wanted: false, energy_wanted: false, bombers: 0, guns: 0, guns_wanted: 0, most: 0, keep: 0 };
+static mut SEEN: Seen = NOTHING;
+
+/// Forgets what a pass before this one left in the window.
+pub fn begin() {
+    *seen() = NOTHING;
+}
 
 fn seen() -> &'static mut Seen {
     // SAFETY: the module runs on one thread, and no two of these references are held at once.
@@ -312,7 +318,7 @@ fn best_of(builder: Def, test: impl Fn(Def) -> bool, rating: impl Fn(Def) -> f32
 
 /// Looks at what the player and its enemy have in the air, before the plan's pass.
 pub fn look(slot: u32, memory: &mut Memory, world: &World) {
-    if AIR == 0 && AA == 0.0 {
+    if level().air == 0 && AA == 0.0 {
         return;
     }
     let (mut bombers, mut guns, mut fighters, mut factories, mut plants) = (0, 0, 0, 0, 0);
@@ -335,11 +341,11 @@ pub fn look(slot: u32, memory: &mut Memory, world: &World) {
         }
     }
     memory.ready |= factories > 0 && fighters >= AIR_AFTER;
-    // Of the enemy's aircraft the player knows of (`sight::enemy`): with `sight::FOG`, those it has seen in the last
+    // Of the enemy's aircraft the player knows of (`sight::enemy`): with `Level::fog`, those it has seen in the last
     // minutes; and one for a plant it has seen that makes them, which is there to make them, or when the enemy is
     // expected to have one (`EXPECT`).
     let mut flying = sight::enemy(slot).filter(|k| k.def.flies() && k.def.armed()).count() as u32;
-    if sight::FOG {
+    if fog() {
         // An aircraft is forgotten where it was last seen once the place is seen without it, as every unit is, but
         // it has only flown on: those seen in the last minutes are counted, each once.
         let now = game::ticks();
@@ -352,11 +358,11 @@ pub fn look(slot: u32, memory: &mut Memory, world: &World) {
     // as soon as there is a factory, and another while metal piles up.
     memory.apart |= world.split && kept(world);
     let air = kept(world);
-    let keep = if memory.apart { AIR_SPLIT.max(AIR) } else { AIR };
+    let keep = if memory.apart { AIR_SPLIT.max(level().air) } else { level().air };
     let rich = me.metal() >= 0.6 * me.metal_capacity();
     let more = memory.apart && factories > 0 && (plants == 0 || (plants < AIR_PLANTS && rich && bombers < keep));
     let expected = EXPECT > 0 && air && (bombers > 0 || game::ticks() >= EXPECT);
-    if sight::FOG && flying == 0 && (expected || sight::enemy(slot).any(|k| makes_aircraft(k.def))) {
+    if fog() && flying == 0 && (expected || sight::enemy(slot).any(|k| makes_aircraft(k.def))) {
         flying = 1;
     }
     memory.most = memory.most.max(flying);
@@ -369,11 +375,13 @@ pub fn look(slot: u32, memory: &mut Memory, world: &World) {
             memory.armed = now;
         }
     }
+    // With Factory Roulette a bomber has to be rolled for first, which a small income does not pay.
+    let affords = !crate::roulette::on() || me.metal_income() >= crate::roulette::AIR_INCOME;
     // One for each so many, rounded up.
     let wanted = AA * memory.most as f32;
     let guns_wanted = (wanted as u32 + (wanted > (wanted as u32) as f32) as u32).min(AA_MOST);
     *seen() = Seen {
-        plant_wanted: air && ((memory.ready && plants == 0) || more),
+        plant_wanted: air && ((memory.ready && affords && plants == 0) || more),
         energy_wanted: air && waiting && bombers < keep && short_of_energy(me),
         bombers,
         guns,
@@ -390,13 +398,13 @@ fn short_of_energy(player: Player) -> bool {
 
 /// Whether the builders are to build energy first: a plant is waiting for it.
 pub fn energy_wanted() -> bool {
-    AIR > 0 && seen().energy_wanted
+    level().air > 0 && seen().energy_wanted
 }
 
 /// The bomber a plant of the air arm makes, for what the plant draws (`energy.rs`): none for a factory that is no
 /// such plant.
 pub fn bomber_of(def: Def) -> Option<u32> {
-    if AIR == 0 || !is_plant(def) {
+    if level().air == 0 || !is_plant(def) {
         return None;
     }
     best_of(def, is_bomber, |d| d.firepower() / d.metal_cost().max(1.0))
@@ -404,12 +412,34 @@ pub fn bomber_of(def: Def) -> Option<u32> {
 
 /// Whether the player has fewer bombers than it keeps, counting those begun.
 pub fn bombers_due() -> bool {
-    AIR > 0 && seen().bombers < seen().keep
+    level().air > 0 && seen().bombers < seen().keep
+}
+
+/// What a type is worth as an anti-air unit and as a bomber, 0 for one that is none; how much the player is short of
+/// anti-air units, and whether it keeps bombers: what a roll of the dice is weighed by (`roulette`).
+pub fn guards(def: Def) -> f32 {
+    if is_gun(def) { gun_worth(def) } else { 0.0 }
+}
+
+pub fn bombs(def: Def) -> f32 {
+    if is_bomber(def) { def.firepower() / def.metal_cost().max(1.0) } else { 0.0 }
+}
+
+pub fn guns_due() -> f32 {
+    match seen() {
+        s if AA == 0.0 || s.guns_wanted == 0 => 0.0,
+        s if s.guns < s.guns_wanted => 0.6,
+        _ => 0.3,
+    }
+}
+
+pub fn bombers_kept(world: &World) -> f32 {
+    kept(world) as u32 as f32
 }
 
 /// Whether the player's next factory is to be an aircraft plant.
 pub fn plant_wanted() -> bool {
-    AIR > 0 && seen().plant_wanted
+    level().air > 0 && seen().plant_wanted
 }
 
 /// The rating of a factory while an aircraft plant is wanted: a plant that makes bombers before every other, the
@@ -426,8 +456,8 @@ const BOMBER_ENERGY: f32 = 0.25;
 /// to the number kept and then nothing; any other factory makes an anti-air unit while the player is short of them.
 /// A plant does not wait for metal to spare as other factories do: a bomber takes a fifth of the metal a second that
 /// a ground unit does, and behind the ground units it would never be begun.
-pub fn produce(factory: Unit, player: Player, world: &World) -> Option<Option<u32>> {
-    if AIR == 0 && AA == 0.0 {
+pub fn produce(factory: Unit, player: Player, world: &World) -> Option<Option<Offer>> {
+    if level().air == 0 && AA == 0.0 {
         return None;
     }
     let seen = seen();
@@ -437,14 +467,15 @@ pub fn produce(factory: Unit, player: Player, world: &World) -> Option<Option<u3
         if seen.bombers >= seen.keep || short_of_energy(player) || crate::energy::bomber_waits(def, player) {
             return Some(None);
         }
-        seen.bombers += 1;
         // The bomber whose bombs do most for its metal.
-        return Some(best_of(def, is_bomber, |d| d.firepower() / d.metal_cost().max(1.0)));
+        let bomber = plan::best_of(factory, is_bomber, |o, d| bombs(d) * o.better(def));
+        seen.bombers += bomber.is_some() as u32;
+        return Some(bomber);
     }
     if AA > 0.0 && seen.guns < seen.guns_wanted {
-        if let Some(kind) = best_of(def, is_gun, gun_worth) {
+        if let Some(gun) = plan::best_of(factory, is_gun, |o, d| gun_worth(d) * o.better(def)) {
             seen.guns += 1;
-            return Some(Some(kind));
+            return Some(Some(gun));
         }
     }
     None
@@ -471,7 +502,7 @@ pub fn keeps(def: Def, world: &World) -> bool {
 /// too, and the army's target by `army::WALK_TARGET`, of seven sea matches two that were won were won 2700 and 5100
 /// ticks later, and one was not.)
 fn kept(world: &World) -> bool {
-    AIR > 0 && (!world.split || (AIR_SPLIT > 0 && !army::seaborne()))
+    level().air > 0 && (!world.split || (AIR_SPLIT > 0 && !army::seaborne()))
 }
 
 /// An enemy aircraft that can attack, this near the commander in cells, sends it home (`AA`): a bomber begins its
@@ -480,7 +511,7 @@ const RAID: i32 = 40;
 
 /// Whether the commander is to go home from the enemy's aircraft: at home stand the towers and the anti-air units,
 /// and away from them a few bombers wear it down run by run, with nothing it has that can hit them. The aircraft are
-/// those the player knows of (`sight::enemy`): with `sight::FOG`, one in sight, or seen in the last half minute where
+/// those the player knows of (`sight::enemy`): with `Level::fog`, one in sight, or seen in the last half minute where
 /// it was last seen. The commander sees less far than a bomber begins its run from, so it knows of a bomber by its
 /// first run, and stays home while the runs go on.
 pub fn raided(commander: Unit) -> bool {
@@ -617,7 +648,7 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
             *kept = 0;
         }
     }
-    if sight::FOG || sight::TRACE {
+    if fog() || sight::TRACE {
         for entry in &mut memory.watched {
             if entry.0 != 0 && !flight[..count].iter().flatten().any(|u: &Unit| u.number() as u16 == entry.0) {
                 *entry = (0, 0);
@@ -633,7 +664,7 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
     let now = game::ticks();
     let home = army::world_pos(world.home);
     // The enemy's anti-air weapons on the ground that the player knows of (`sight::enemy`), each with its reach in
-    // cells: with `sight::FOG`, the towers it remembers and the anti-air units it has seen not long ago.
+    // cells: with `Level::fog`, the towers it remembers and the anti-air units it has seen not long ago.
     let mut guns = [(Cell { x: 0, y: 0 }, 0); GUNS];
     let mut gun_count = 0;
     for known in sight::enemy(slot).filter(|k| !k.unfinished && !k.def.flies() && (!k.def.mobile() || k.age <= GUN_WARY)) {
@@ -648,7 +679,7 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
     // health where no weapon known reaches has found one: it goes home, and the place is kept clear of. Not at the
     // base, where what fires at a bomber is an enemy that has come to it: the bombers would have no way out.
     let mut fled = 0u32;
-    if sight::FOG {
+    if fog() {
         for &(at, when) in memory.unseen.iter().flatten() {
             if now.wrapping_sub(when) < UNSEEN_FOR && gun_count < GUNS {
                 guns[gun_count] = (at, UNSEEN_REACH + CLEAR);
@@ -680,7 +711,7 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
     let reached = |at: Cell| guns.iter().any(|&(gun, reach)| distance(gun, at) <= reach);
     let open = |from: Cell, to: Cell| !guns.iter().any(|&(gun, reach)| passes(from, to, gun, reach));
     // The targets no anti-air weapon reaches, of the enemy's units the player knows of (`sight::enemy`): with
-    // `sight::FOG`, the buildings it remembers and the units it has seen not long ago.
+    // `Level::fog`, the buildings it remembers and the units it has seen not long ago.
     // Where the land is split (`AIR_SPLIT`): every unit on the ground that a bomb can hit (not one under water),
     // and those the weapons reach as well, each with the weapons that reach it, for bombers that go in all the same.
     let all = memory.apart;
@@ -811,7 +842,7 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
         // Sight: with no target it can go for, one of the bombers goes to look for one: where an extractor would
         // stand in the part of the map nearest the enemy's start that has not been looked at for a while, but not
         // in the enemy's base, by a way no anti-air weapon it knows of reaches.
-        if sight::FOG {
+        if fog() {
             if !flight[..count].iter().flatten().any(|u| u.number() == memory.scout) {
                 memory.scout = bomber.number();
             }
@@ -853,7 +884,7 @@ fn trace_kills(slot: u32, memory: &mut Memory) {
     }
 }
 
-/// With `sight::TRACE`, the air arm's numbers in the debug words (`core play --report`), after the army's pass:
+/// With `sight::TRACE`, the air arm's numbers in the debug words (`game::tell`), after the army's pass:
 /// - 9: the tick at which the enemy was first known to have an aircraft, and the answer to it began;
 /// - 10: the tick at which the player's first anti-air unit or tower was finished;
 /// - 11: the places where a bomber was fired at by a weapon not seen x 1000 + the times a bomber was sent to look;

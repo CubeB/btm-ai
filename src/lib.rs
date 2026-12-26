@@ -1,109 +1,157 @@
 #![no_std]
-//! `ai_plus`: an opt-in computer player. The core loads it from a file as a computer-player mod
-//! (`core/src/play/aimod.rs`) and calls it in place of the `ai` module's build and squad logic for the players it is
-//! given. It reads the game's records from the shared memory, and acts only by publishing the effects `ai` may publish.
+//! `ai_plus`: a computer player for btm, as a mod. Its module answers two of btm's hooks (`specs/hooks.md` there):
+//! `AllowComputerPlay`, with a no for each player it plays for, so that the game's own computer player leaves that player's
+//! units alone; and `GameFrame`, in which it looks at the game's records and sends the orders and builds it wants.
 //!
 //! It is not written to a behavioural spec and reproduces nothing of the original's computer player.
+//!
+//! A handler module keeps nothing between two calls but its store. So each pass begins by loading what is kept (`keep`)
+//! and clearing the tables of a pass (`begin`), and ends by saving what is kept.
 
 mod air;
 mod army;
 mod audit;
 mod energy;
-mod energy_audit;
 mod fight;
 mod game;
+mod keep;
 mod knob;
+mod level;
 mod plan;
 mod raid;
+mod roulette;
 mod sight;
 mod terrain;
 
 use game::{ticks, Player};
+use knob::knob;
 
-/// How often a player's plan is looked at again, in ticks (the game runs 30 a second).
-const PLAN_EVERY: u32 = 30;
+/// A player's plan is looked at again every 30 ticks, a second of the game, as `GameFrame`'s phase goes round. `mod.json` asks
+/// for every third phase: a player's pass is at the phase three times its number, so no two players are planned for in the
+/// same tick.
+const PHASES_A_PLAYER: i32 = 3;
 
-/// What the mod keeps for a player, in its own window.
+/// The players the mod plays for, a bit each, of those the computer plays: for a match of one build against another.
+const PLAYERS: u32 = knob!("PLAYERS", 1023) as u32;
+
+/// What the mod keeps for a player, but for what the parts keep themselves.
 #[derive(Clone, Copy)]
 struct PlayerState {
-    live: bool,
-    /// The tick the player was last planned for.
-    planned: u32,
     plan: plan::Memory,
     army: army::Memory,
     air: air::Memory,
     sea: plan::sea::Memory,
 }
 
-const NO_PLAYER: PlayerState = PlayerState { live: false, planned: 0, plan: plan::NO_MEMORY, army: army::NO_MEMORY, air: air::NO_MEMORY, sea: plan::sea::NO_MEMORY };
-static mut PLAYERS: [PlayerState; 10] = [NO_PLAYER; 10];
+const NO_PLAYER: PlayerState = PlayerState { plan: plan::NO_MEMORY, army: army::NO_MEMORY, air: air::NO_MEMORY, sea: plan::sea::NO_MEMORY };
+static mut STATE: PlayerState = NO_PLAYER;
 
-fn state(player: i32) -> Option<&'static mut PlayerState> {
-    if !(0..10).contains(&player) {
-        return None;
-    }
-    // SAFETY: the module runs on one thread, and no call of it is made while another is running.
-    unsafe { (&raw mut PLAYERS[player as usize]).as_mut() }
+const KEPT: usize = size_of::<PlayerState>();
+
+fn kept() -> keep::Kept {
+    keep::Kept::of(&raw mut STATE)
 }
 
-/// After `ai.CreatePlayerAI` of a player the mod plays for.
-#[no_mangle]
-pub extern "C" fn AiModCreate(player: i32) {
-    if let Some(s) = state(player) {
-        *s = PlayerState { live: true, ..NO_PLAYER };
-        raid::forget(player as u32);
-        army::forget(player as u32);
-        sight::forget(player as u32);
+/// Whether the mod plays for a player: one the computer plays, in a skirmish or a multiplayer match. A campaign mission's
+/// computer player has orders of the mission's own, so it is left to the game.
+fn plays(player: i32) -> bool {
+    if !(0..10).contains(&player) || PLAYERS & (1 << player) == 0 || game::is_campaign() {
+        return false;
     }
+    let player = Player::of_slot(player as u32);
+    player.live() && player.is_computer()
 }
 
-/// Each tick, in place of `ai.UpdatePlayerAI`.
+fn forget_match() {
+    terrain::forget();
+    plan::sea::forget();
+    sight::forget_all();
+    roulette::forget();
+}
+
+fn forget_player() {
+    // SAFETY: the module runs on one thread.
+    unsafe { STATE = NO_PLAYER };
+    raid::forget();
+    energy::forget();
+    army::forget();
+    audit::forget();
+}
+
+/// Forgets what an earlier call left in the window.
+fn begin() {
+    level::begin();
+    roulette::begin();
+    game::begin();
+    audit::clear();
+    sight::begin();
+    army::begin();
+    air::begin();
+    plan::begin();
+}
+
+/// `AllowComputerPlay`: no for a player the mod plays for.
 #[no_mangle]
-pub extern "C" fn AiModUpdate(player: i32) {
-    let Some(s) = state(player) else { return };
-    if !Player::of_slot(player as u32).live() {
-        return;
+pub extern "C" fn allow_computer_play(_hook: i32, args: *const i32, _count: i32, _current: *const i32, out: *mut i32) -> i32 {
+    // SAFETY: the engine gives the hook's one word at `args`, the player's number, and a word for the answer at `out`.
+    if plays(unsafe { args.read() }) {
+        unsafe { out.write(2) };
     }
-    // A player the game set up before it was known to be the mod's has had no `AiModCreate`.
-    if !s.live {
-        *s = PlayerState { live: true, ..NO_PLAYER };
+    0
+}
+
+/// `GameFrame`: the pass of the player whose turn the tick is.
+#[no_mangle]
+pub extern "C" fn game_frame(_hook: i32, args: *const i32, _count: i32, _current: *const i32, _out: *mut i32) -> i32 {
+    // SAFETY: the engine gives the hook's two words at `args`: the tick, and its phase.
+    let phase = unsafe { args.add(1).read() };
+    let player = phase / PHASES_A_PLAYER;
+    if phase % PHASES_A_PLAYER == 0 && plays(player) {
+        keep::wipe();
+        turn(player as u32);
     }
+    0
+}
+
+/// The turn of a player the mod plays for. A function of its own, so that `game_frame` has nothing on the stack (`wipe`).
+#[inline(never)]
+fn turn(player: u32) {
+    keep::open();
+    begin();
+    keep::load(player, forget_match, forget_player);
+    // SAFETY: the module runs on one thread, and `load` and `save` hold no reference to it.
+    pass(player, unsafe { &mut *(&raw mut STATE) });
+    keep::save(player);
+    game::tell(player);
+}
+
+fn pass(player: u32, s: &mut PlayerState) {
     let now = ticks();
-    if now.wrapping_sub(s.planned) < PLAN_EVERY {
-        return;
+    let me = Player::of_slot(player);
+    let Some(home) = s.plan.settle(me) else { return };
+    terrain::survey(me.units().map(|u| u.def()).find(|d| d.is_commander()));
+    if level::fog() {
+        sight::update(player, now);
     }
-    s.planned = now;
-    let Some(home) = s.plan.settle(Player::of_slot(player as u32)) else { return };
-    terrain::survey(Player::of_slot(player as u32).units().map(|u| u.def()).find(|d| d.is_commander()));
-    if sight::FOG {
-        sight::update(player as u32, now);
-    }
-    let world = army::look(player as u32, home, s.army.stuck());
-    air::look(player as u32, &mut s.air, &world);
-    plan::sea::look(player as u32, &mut s.sea, &world, s.army.stuck(), now);
-    army::navy(player as u32, plan::sea::navy());
-    plan::pass(player as u32, &mut s.plan, &world, now);
-    raid::pass(player as u32, &s.army, &world, now);
-    army::pass(player as u32, &mut s.army, &world, now);
-    air::pass(player as u32, &mut s.air, &world);
-    plan::sea::pass(player as u32, &mut s.sea, &world, now);
-    sight::scout(player as u32, &world);
-    fight::pass(player as u32, &world);
-    sight::trace(player as u32);
+    let world = army::look(player, home, s.army.stuck());
+    air::look(player, &mut s.air, &world);
+    plan::sea::look(player, &mut s.sea, &world, s.army.stuck(), now);
+    army::navy(plan::sea::navy());
+    plan::pass(player, &mut s.plan, &world, now);
+    raid::pass(player, &s.army, &world, now);
+    army::pass(player, &mut s.army, &world, now);
+    air::pass(player, &mut s.air, &world);
+    plan::sea::pass(player, &mut s.sea, &world, now);
+    sight::scout(player, &world);
+    fight::pass(player, &world);
+    sight::trace(player);
     air::trace(&s.air);
     plan::sea::trace(&s.sea, &world);
-    army::trace(player as u32, &s.army, &world);
-}
-
-/// Before `ai.DestroyPlayerAI`.
-#[no_mangle]
-pub extern "C" fn AiModDestroy(player: i32) {
-    if let Some(s) = state(player) {
-        *s = NO_PLAYER;
-    }
+    army::trace(player, &s.army, &world);
 }
 
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo) -> ! {
-    loop {}
+    // The mod is dropped for the rest of the match, and btm says so.
+    core::arch::wasm32::unreachable()
 }

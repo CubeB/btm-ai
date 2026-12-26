@@ -9,9 +9,10 @@
 //! stay to guard the base.
 //!
 //! The enemy's units are read from the game's records with no test of what the player has seen: as the game's own
-//! computer player finds its targets; or, with `sight::FOG`, from what the player has seen (`sight::look` in place of
+//! computer player finds its targets; or, with `Level::fog`, from what the player has seen (`sight::look` in place of
 //! `look`, and `sight::cell` and `sight::health_percent` for where an enemy is and the health it has).
 
+use crate::level::{fog, level};
 use crate::game::{self, Cell, Def, Player, Unit};
 use crate::{sight, terrain};
 
@@ -39,8 +40,7 @@ const STALL_GAIN: bool = crate::knob::knob!("STALL_GAIN", 1) != 0.0;
 const STALLED_GAIN: u32 = 5400;
 /// A unit that cannot attack its target stays within this many cells of it.
 const ESCORT: i32 = 12;
-/// A wave of at least this many goes for the enemy commander, if it is this many times as strong as what guards it.
-const STRIKE: u32 = crate::knob::knob!("STRIKE", 8) as u32;
+/// A wave of at least `Level::strike` goes for the enemy commander, if it is this many times as strong as what guards it.
 const ODDS: f32 = crate::knob::knob!("ODDS", 1.5);
 /// A strike also needs the metal of the wave's units to be this many times the commander's (0: no such rule).
 const STRIKE_METAL: f32 = crate::knob::knob!("STRIKE_METAL", 0.0);
@@ -155,7 +155,8 @@ pub(crate) fn is_fighter(def: Def) -> bool {
 /// this over its units, so forces are compared by the sums. Health left and firepower count alike.
 pub fn power(unit: Unit) -> f32 {
     let def = unit.def();
-    sqrt(def.max_health() as f32 * unit.health_percent() as f32 / 100.0 * def.steady_firepower())
+    let (attack, defence) = crate::roulette::marks_of(unit);
+    sqrt(def.max_health() as f32 * unit.health_percent() as f32 / 100.0 * def.steady_firepower() * attack * defence)
 }
 
 pub(crate) fn sqrt(x: f32) -> f32 {
@@ -310,11 +311,22 @@ const ARMED_SEEN: usize = 128;
 /// and for a player the sea parts from its enemy (`seaborne`), the target is the nearest building of all, and the
 /// land is split when the first survey says that one is.
 const WALK_TARGET: bool = crate::knob::knob!("WALK_TARGET", 1) != 0.0;
-/// The players that have had a target their ground units could walk to, those that had a navy at their last pass
-/// (`navy`), and whether the player of the pass in hand is parted from its enemy by the sea.
-static mut WALKED: [bool; 10] = [false; 10];
-static mut NAVY: [bool; 10] = [false; 10];
+/// Whether the player of the pass in hand has had a target its ground units could walk to, and whether it had a navy at its
+/// last pass (`navy`); and whether it is parted from its enemy by the sea.
+static mut BEFORE: [bool; 2] = [false; 2];
 static mut SEABORNE: bool = false;
+
+pub const KEPT: usize = 2;
+
+/// Forgets what a pass before this one left in the window.
+pub fn begin() {
+    // SAFETY: the module runs on one thread.
+    unsafe { SEABORNE = false }
+}
+
+pub fn kept() -> crate::keep::Kept {
+    crate::keep::Kept::of(&raw mut BEFORE)
+}
 
 /// Sea: whether the player of the pass in hand is parted from its enemy by the sea: it has a navy, and its ground
 /// units have never had a target they could walk to. Its ships are its attack, and the army and the air arm leave
@@ -325,18 +337,15 @@ pub fn seaborne() -> bool {
 }
 
 /// Sea: notes whether a player has a navy, once the sea arm has looked, for the player's next pass.
-pub fn navy(slot: u32, has: bool) {
+pub fn navy(has: bool) {
     // SAFETY: the module runs on one thread.
-    unsafe { NAVY[slot as usize % 10] = has };
+    unsafe { BEFORE[1] = has };
 }
 
 /// Forgets what is kept of a player outside its `Memory`, for a new match.
-pub fn forget(slot: u32) {
+pub fn forget() {
     // SAFETY: the module runs on one thread.
-    unsafe {
-        WALKED[slot as usize % 10] = false;
-        NAVY[slot as usize % 10] = false;
-    }
+    unsafe { BEFORE = [false; 2] }
 }
 /// While a player has no factory, the factories it will build are taken to stand within this many blocks of the
 /// survey from the middle of its base.
@@ -394,7 +403,7 @@ fn safe_target(me: Player, slot: u32, home: Cell) -> Option<Unit> {
 
 /// Looks at the enemy of a player whose base is at `home`. `stuck`: its waves on the ground have been found not to arrive.
 pub fn look(slot: u32, home: Cell, stuck: bool) -> World {
-    if sight::FOG {
+    if fog() {
         return sight::look(slot, home, stuck);
     }
     let me = Player::of_slot(slot);
@@ -475,8 +484,8 @@ pub fn look(slot: u32, home: Cell, stuck: bool) -> World {
         // building, afloat or under water as it may be: its ships go by it.
         // SAFETY: the module runs on one thread.
         let parted = unsafe {
-            WALKED[slot as usize % 10] |= walk.is_some();
-            SEABORNE = NAVY[slot as usize % 10] && !WALKED[slot as usize % 10];
+            BEFORE[0] |= walk.is_some();
+            SEABORNE = BEFORE[1] && !BEFORE[0];
             SEABORNE
         };
         if !parted {
@@ -579,7 +588,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     let me = Player::of_slot(slot);
     let Some(target) = world.target else { return };
     let rally = world.front;
-    // Sight: where an enemy is, and the health it has, are what the player knows of them: with `sight::FOG` off, what
+    // Sight: where an enemy is, and the health it has, are what the player knows of them: with `Level::fog` off, what
     // its record has.
     let cell = |enemy: Unit| sight::cell(slot, enemy);
     // The units that go in a wave: where the land is split, those that cross the water; elsewhere those on the ground.
@@ -667,7 +676,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     // A wave many times as strong as the commander's guard does not wait out the rest after a strike given up.
     let strength_all: f32 = army().filter(|u| memory.in_wave(*u) && goes(u.def())).map(power).sum();
     let rested = rested || (OVERWHELM > 0.0 && strength_all >= OVERWHELM * world.guard_commander.max(1.0));
-    let least = if AHEAD_ON && world.chance >= AHEAD { STRIKE_AHEAD } else { STRIKE };
+    let least = if AHEAD_ON && world.chance >= AHEAD { STRIKE_AHEAD } else { level().strike };
     let begins = memory.attacking
         && !memory.striking
         && rested
@@ -780,7 +789,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
 /// Whether the army's account is put in the debug words, over every other part's (`trace`).
 const TRACE: bool = crate::knob::knob!("ARMY_TRACE", 0) != 0.0;
 
-/// With `ARMY_TRACE`, the army's account in the debug words (`core play --report`), after every other pass: where
+/// With `ARMY_TRACE`, the army's account in the debug words (`game::tell`), after every other pass: where
 /// the fighting units are and what holds them. A cell is written as x times 4096 plus y.
 /// - 0: the seconds played;
 /// - 1: the finished fighting units: on the ground + 100 x those that cross water on or under it + 10000 x aircraft;

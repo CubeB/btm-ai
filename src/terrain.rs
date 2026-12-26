@@ -12,64 +12,73 @@
 //! sites go by the first; with `army::WALK_TARGET` the army's target and the split of the land go by both.
 
 use crate::game::{self, Cell, Def};
+use crate::keep::{Kept, Table, AREAS as AREA, SEAS, WAYS};
 
 /// The most blocks along a side: a block is as many cells as that takes, and at least `BLOCK_LEAST`.
 pub(crate) const SIDE: usize = 128;
 const BLOCK_LEAST: i32 = 4;
-const BLOCKS: usize = SIDE * SIDE;
+pub(crate) const BLOCKS: usize = SIDE * SIDE;
 /// A unit that can be in water this deep crosses the sea (a hovercraft, an amphibious tank).
 const DEEP: i32 = 100;
 
-/// The area of each block: 0 where land units cannot be, and the areas numbered from 1.
-static mut AREA: [u8; BLOCKS] = [0; BLOCKS];
-/// The blocks still to spread from, while the areas are found.
-static mut OPEN: [u16; BLOCKS] = [0; BLOCKS];
-/// The cells of a block's side, once the survey is made; 0 before.
-static mut BLOCK: i32 = 0;
+// `keep::AREAS` holds the area of each block: 0 where land units cannot be, and the areas numbered from 1. `keep::SEAS` holds
+// the blocks still to spread from, while the areas are found.
+
+/// What is kept of the surveys but for the tables.
+#[derive(Clone, Copy)]
+struct Made {
+    /// The cells of a block's side, once the survey is made; 0 before.
+    block: i32,
+    /// Whether the survey of the ways was made.
+    ways: bool,
+}
+
+static mut MADE: Made = Made { block: 0, ways: false };
+
+pub const KEPT: usize = size_of::<Made>();
+
+pub fn kept() -> Kept {
+    Kept::of(&raw mut MADE)
+}
+
+/// A new match: nothing has been surveyed.
+pub fn forget() {
+    // SAFETY: the module runs on one thread.
+    unsafe { MADE = Made { block: 0, ways: false } }
+}
 
 /// The areas past this many share the last number: a map of many small islands.
 const AREAS: u8 = 250;
 
-/// The survey of the ways: the area of each block by where a land fighter can go, cell by cell; 0 where it cannot be.
-/// Four bits a block, two blocks a byte: the mod's window has no room for a byte each.
-static mut WAYS: [u8; BLOCKS / 2] = [0; BLOCKS / 2];
-/// Whether the survey of the ways was made.
-static mut WAYS_MADE: bool = false;
+// The survey of the ways is `keep::WAYS`: the area of each block by where a land fighter can go, cell by cell; 0 where it
+// cannot be. Four bits a block, two blocks a byte.
+
 /// The largest areas of the ways have a number each, to this many; the rest share the next.
 const WAYS_OWN: u16 = 14;
 /// The areas of the ways that are counted, as places in a table of twice as many words.
 const ROOTS: usize = 1024;
+/// The widest map the survey of the ways is made for, in cells: the game's largest have 63 squares of 32.
+const WIDEST: usize = 2048;
 
 pub(crate) fn block_side() -> i32 {
     // SAFETY: the module runs on one thread.
-    unsafe { BLOCK }
+    unsafe { MADE.block }
 }
 
 /// Sea: the table the survey spread from, which nothing here reads once the survey is made. The survey of the sea
-/// (`plan::sea`) is kept in it, a number a block: the mod's window has no room for a table more.
-pub(crate) fn spare() -> &'static mut [u16; BLOCKS] {
-    // SAFETY: the module runs on one thread, and no two of these references are held at once; `survey` has returned.
-    unsafe { &mut *(&raw mut OPEN) }
-}
-
-fn areas() -> &'static mut [u8; BLOCKS] {
-    // SAFETY: the module runs on one thread, and no two of these references are held at once.
-    unsafe { &mut *(&raw mut AREA) }
-}
-
-fn ways() -> &'static mut [u8; BLOCKS / 2] {
-    // SAFETY: the module runs on one thread, and no two of these references are held at once.
-    unsafe { &mut *(&raw mut WAYS) }
+/// (`plan::sea`) is kept in it, a number a block.
+pub(crate) const fn spare() -> &'static Table<u16> {
+    &SEAS
 }
 
 /// The area of a block in the survey of the ways.
-fn way(ways: &[u8; BLOCKS / 2], block: usize) -> u8 {
-    (ways[block / 2] >> (4 * (block % 2))) & 15
+fn way(block: usize) -> u8 {
+    (WAYS.get(block / 2) >> (4 * (block % 2))) & 15
 }
 
-fn set_way(ways: &mut [u8; BLOCKS / 2], block: usize, area: u8) {
+fn set_way(block: usize, area: u8) {
     let shift = 4 * (block % 2);
-    ways[block / 2] = (ways[block / 2] & !(15 << shift)) | (area << shift);
+    WAYS.set(block / 2, (WAYS.get(block / 2) & !(15 << shift)) | (area << shift));
 }
 
 /// Whether a unit type crosses water on its own: it flies, or goes over or under the sea.
@@ -101,37 +110,37 @@ pub fn survey(commander: Option<Def>) {
     let (w, h) = (((size.x + block - 1) / block) as usize, ((size.y + block - 1) / block) as usize);
     let (water, slope) = land_limits();
     let sea = game::sea_level();
-    let area = areas();
     // A block is land when a land unit can be on its middle cell: 255 marks it until its area is found.
     for by in 0..h {
         let y = (by as i32 * block + block / 2).min(size.y - 1);
         let row = game::metal_row(y);
-        for bx in 0..w {
+        let mut blocks = [0u8; SIDE];
+        for (bx, block_area) in blocks[..w].iter_mut().enumerate() {
             let x = (bx as i32 * block + block / 2).min(size.x - 1);
             let (low, high) = row.ground(x);
             let open = low >= sea - water && high - low <= slope;
-            area[by * SIDE + bx] = if open { 255 } else { 0 };
+            *block_area = if open { 255 } else { 0 };
         }
+        AREA.set_all(by * SIDE, &blocks);
     }
-    // SAFETY: the module runs on one thread; `OPEN` is used only here.
-    let queue = unsafe { &mut *(&raw mut OPEN) };
+    let queue = spare();
     let mut number = 0u8;
     for start in 0..h * SIDE {
-        if area[start] != 255 {
+        if AREA.get(start) != 255 {
             continue;
         }
         number = (number + 1).min(AREAS);
-        area[start] = number;
-        queue[0] = start as u16;
+        AREA.set(start, number);
+        queue.set(0, start as u16);
         let (mut head, mut tail) = (0, 1);
         while head < tail {
-            let at = queue[head] as usize;
+            let at = queue.get(head) as usize;
             head += 1;
             let (bx, by) = (at % SIDE, at / SIDE);
             let mut spread = |to: usize| {
-                if area[to] == 255 {
-                    area[to] = number;
-                    queue[tail] = to as u16;
+                if AREA.get(to) == 255 {
+                    AREA.set(to, number);
+                    queue.set(tail, to as u16);
                     tail += 1;
                 }
             };
@@ -151,10 +160,7 @@ pub fn survey(commander: Option<Def>) {
     }
     let made = commander.and_then(walker).and_then(|def| def.pass_map()).is_some_and(|pass| survey_ways(&pass, block, size));
     // SAFETY: the module runs on one thread.
-    unsafe {
-        WAYS_MADE = made;
-        BLOCK = block;
-    }
+    unsafe { MADE = Made { block, ways: made } }
 }
 
 /// The land fighter a player makes first: of the factories its commander builds that make one, the cheapest, and of
@@ -179,13 +185,38 @@ fn walker(commander: Def) -> Option<Def> {
 }
 
 /// The area a label of a sweep is of: the label its links end at. The links on the way are shortened.
-fn root(parent: &mut [u16], mut label: u16) -> u16 {
-    while parent[label as usize] != label {
-        let above = parent[parent[label as usize] as usize];
-        parent[label as usize] = above;
+fn root(mut label: u16) -> u16 {
+    loop {
+        let link = PARENT.get(label);
+        if link == label {
+            return label;
+        }
+        let above = PARENT.get(link);
+        if above != link {
+            PARENT.set(label, above);
+        }
         label = above;
     }
-    label
+}
+
+/// The two parts of the table the survey of the ways is made in: the links of the labels, and the areas that are counted
+/// (`ROOTS`), each a label and a count.
+struct Part {
+    first: usize,
+    len: usize,
+}
+
+const COUNTS: Part = Part { first: BLOCKS - 2 * ROOTS, len: 2 * ROOTS };
+const PARENT: Part = Part { first: 0, len: BLOCKS - 2 * ROOTS };
+
+impl Part {
+    fn get(&self, i: u16) -> u16 {
+        SEAS.get(self.first + i as usize)
+    }
+
+    fn set(&self, i: u16, value: u16) {
+        SEAS.set(self.first + i as usize, value)
+    }
 }
 
 /// One sweep of a pass map's cells, row by row. Each open cell takes the label of an open cell before it that it
@@ -231,18 +262,19 @@ fn sweep(pass: &game::PassMap, size: Cell, row: &mut [u16], labels: u16, mut tou
 /// area, the largest areas under a number of their own. A block whose middle cell is shut is of the area of its first
 /// open cell. Whether it could be made: not with more labels than the table holds (a map of very many small woods).
 fn survey_ways(pass: &game::PassMap, block: i32, size: Cell) -> bool {
-    let width = size.x as usize;
-    if size.x <= 0 || size.y <= 0 || width + 2 * ROOTS + 2 > BLOCKS {
+    let mut row = [0u16; WIDEST];
+    if size.x <= 0 || size.y <= 0 || size.x as usize > WIDEST {
         return false;
     }
-    // SAFETY: the module runs on one thread, and the first survey, which used the table, is made.
-    let table = unsafe { &mut *(&raw mut OPEN) };
-    let (row, rest) = table.split_at_mut(width);
-    let (parent, counts) = rest.split_at_mut(BLOCKS - width - 2 * ROOTS);
-    for (label, link) in parent.iter_mut().enumerate() {
-        *link = label as u16;
+    let row = &mut row[..size.x as usize];
+    let mut some = [0u16; 128];
+    for first in (0..PARENT.len).step_by(some.len()) {
+        for (i, link) in some.iter_mut().enumerate() {
+            *link = (first + i) as u16;
+        }
+        SEAS.set_all(PARENT.first + first, &some);
     }
-    let labels = parent.len() as u16;
+    let labels = PARENT.len as u16;
     let linked = sweep(
         pass,
         size,
@@ -250,8 +282,10 @@ fn survey_ways(pass: &game::PassMap, block: i32, size: Cell) -> bool {
         labels,
         |a, b| {
             // The lower label is the area's.
-            let (a, b) = (root(parent, a), root(parent, b));
-            parent[a.max(b) as usize] = a.min(b);
+            let (a, b) = (root(a), root(b));
+            if a != b {
+                PARENT.set(a.max(b), a.min(b));
+            }
         },
         |_, _| {},
     );
@@ -259,44 +293,46 @@ fn survey_ways(pass: &game::PassMap, block: i32, size: Cell) -> bool {
         return false;
     }
     // The areas' table: an area's label and the blocks counted for it, at a place found from the label.
-    counts.fill(0);
-    let place = |counts: &[u16], area: u16| {
-        let mut at = area as usize % ROOTS;
+    for first in (0..COUNTS.len).step_by(some.len()) {
+        SEAS.set_all(COUNTS.first + first, &[0; 128]);
+    }
+    let place = |area: u16| {
+        let mut at = area % ROOTS as u16;
         for _ in 0..ROOTS {
-            if counts[2 * at] == area || counts[2 * at] == 0 {
+            let there = COUNTS.get(2 * at);
+            if there == area || there == 0 {
                 return Some(at);
             }
-            at = (at + 1) % ROOTS;
+            at = (at + 1) % ROOTS as u16;
         }
         None
     };
     let middle = |at: Cell| at.x % block == block / 2 && at.y % block == block / 2;
     sweep(pass, size, row, labels, |_, _| {}, |at, label| {
         if middle(at) {
-            let area = root(parent, label);
-            if let Some(i) = place(counts, area) {
-                counts[2 * i] = area;
-                counts[2 * i + 1] += 1;
+            let area = root(label);
+            if let Some(i) = place(area) {
+                COUNTS.set(2 * i, area);
+                COUNTS.set(2 * i + 1, COUNTS.get(2 * i + 1) + 1);
             }
         }
     });
     // The largest areas take the numbers from 1: the count's place then holds the number, marked by its top bit.
     const NUMBERED: u16 = 0x8000;
     for number in 1..=WAYS_OWN {
-        let largest = (0..ROOTS).filter(|&i| counts[2 * i] != 0 && counts[2 * i + 1] < NUMBERED).max_by_key(|&i| counts[2 * i + 1]);
+        let largest = (0..ROOTS as u16).filter(|&i| COUNTS.get(2 * i) != 0 && COUNTS.get(2 * i + 1) < NUMBERED).max_by_key(|&i| COUNTS.get(2 * i + 1));
         let Some(i) = largest else { break };
-        counts[2 * i + 1] = NUMBERED | number;
+        COUNTS.set(2 * i + 1, NUMBERED | number);
     }
-    let number = |counts: &[u16], area: u16| match place(counts, area) {
-        Some(i) if counts[2 * i] == area && counts[2 * i + 1] >= NUMBERED => (counts[2 * i + 1] & !NUMBERED) as u8,
+    let number = |area: u16| match place(area) {
+        Some(i) if COUNTS.get(2 * i) == area && COUNTS.get(2 * i + 1) >= NUMBERED => (COUNTS.get(2 * i + 1) & !NUMBERED) as u8,
         _ => WAYS_OWN as u8 + 1,
     };
-    let ways = ways();
-    ways.fill(0);
+    WAYS.fill(0);
     sweep(pass, size, row, labels, |_, _| {}, |at, label| {
         let of = (at.y / block) as usize * SIDE + (at.x / block) as usize;
-        if of < BLOCKS && (middle(at) || way(ways, of) == 0) {
-            set_way(ways, of, number(counts, root(parent, label)));
+        if of < BLOCKS && (middle(at) || way(of) == 0) {
+            set_way(of, number(root(label)));
         }
     });
     true
@@ -327,19 +363,18 @@ fn areas_at(area: impl Fn(usize) -> u8, cell: Cell, far: i32) -> u64 {
 
 /// Whether a land unit at one cell may be able to walk to another: false only when the ground itself says no.
 pub fn joined(a: Cell, b: Cell) -> bool {
-    let area = areas();
-    block_side() == 0 || areas_at(|block| area[block], a, 1) & areas_at(|block| area[block], b, 1) != 0
+    block_side() == 0 || areas_at(|block| AREA.get(block), a, 1) & areas_at(|block| AREA.get(block), b, 1) != 0
 }
 
 /// Whether the survey of the ways was made.
 pub fn ways_made() -> bool {
     // SAFETY: the module runs on one thread.
-    unsafe { WAYS_MADE }
+    unsafe { MADE.ways }
 }
 
 /// The areas of the survey of the ways at a cell's block and within `far` blocks of it, as bits: a land fighter
 /// goes between two places whose areas have a bit in common. The ground, the sea, the features and the unit's size
 /// are all counted, but not buildings. None where that survey could not be made.
 pub fn ways_at(cell: Cell, far: i32) -> Option<u64> {
-    ways_made().then(|| areas_at(|block| way(ways(), block), cell, far))
+    ways_made().then(|| areas_at(way, cell, far))
 }
