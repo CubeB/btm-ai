@@ -167,6 +167,7 @@ level `Hard`, and the other levels where those do not set them.
 | `DEBUG` | after each turn sixteen numbers that the parts of the mod put there, and the most of the stack it used |
 | `ORDERS`, with `DEBUG` | each order as it is given |
 | `ARMY_TRACE`, with `DEBUG` | in the sixteen numbers, the army's account (`army::trace`): how many fighting units there are on the ground, on the water and in the air, whether a wave is out, whether the land is taken for split and by which survey, the target and how far the wave is from it |
+| `WAVE_TRACE`, with `DEBUG` | in the sixteen numbers, the account of the waves and of what defends the base (`wave::trace` in `src/wave.rs`), which `waves.py` adds up |
 | `AUDIT` | in the sixteen numbers, the builders' account (`src/audit.rs`): what the commander and the first two constructors are doing at each turn, the order it gave, and how each order that ended came out |
 
 `audit.py` adds the builders' account up (see "Where the builders' time goes"):
