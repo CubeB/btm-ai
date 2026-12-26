@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "Tally",
+  "version": "1.0",
+  "description": "Prints each tower and building a player finishes or loses and where, what killed it, and how its builders spend their time, for tally.py. It changes nothing.",
+  "requires": {"hooks": 1, "lua": 1},
+  "parts": [{"kind": "lua", "name": "tally.lua"}],
+  "hooks": [{"hook": "GameFrame", "part": "tally.lua"}, {"hook": "UnitFinished", "part": "tally.lua"}, {"hook": "UnitDestroyed", "part": "tally.lua"}]
+}
