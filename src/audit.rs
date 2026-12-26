@@ -81,7 +81,7 @@ pub fn class_of(want: Want) -> u32 {
         Want::Energy => 2,
         Want::Factory => 3,
         Want::Maker => 4,
-        Want::Tower => 5,
+        Want::Tower | Want::Post | Want::OtherTower => 5,
         Want::Storage => 6,
     }
 }
@@ -110,7 +110,7 @@ fn outcome(slot: u32, target: u32) -> u32 {
 }
 
 /// The start of a pass: what each of the three is doing, and how the orders that have ended came out.
-pub fn begin(slot: u32, player: Player, commander: Option<Unit>, recalled: bool, counts: [u32; 7], wanted: [u32; 6], now: u32) {
+pub fn begin(slot: u32, player: Player, commander: Option<Unit>, recalled: bool, counts: [u32; 7], wanted: [u32; plan::WANTS], now: u32) {
     let w = words();
     *w = [0; 16];
     w[0] = now;
