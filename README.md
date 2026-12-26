@@ -337,6 +337,17 @@ Three parts are each behind a switch in the source, so that a build can be measu
   enemy commander, and never while the enemy commander is within the blast of either commander's death or within the
   D-gun's reach and a group's width. The order is the special attack (`orders.GetOrderType` mode 4, `AttackSpecial`),
   published as `ADD_ORDER`: its run makes it an attack aimed with the third weapon.
+  An order is for one shot.
+- **What a D-gun shot costs** (`src/fight.rs`, `DGUN_COST`, on). The shot is followed to where it goes off (below), and what it
+  would hit of the player's and its allies' is counted by its metal: a factory three times (`DGUN_FACTORY`), a unit that is not
+  finished by what is done of it, one that would live by the damage. If that is nothing, the commander fires as it did before. Otherwise
+  each target in reach is weighed: the enemy metal the shot destroys, and a share of 3000 metal (`DGUN_LIFE`) for the share of
+  the enemies' fire it takes off the commander, against the cost times the caution. With *t* the ticks in which the
+  enemies in sight would kill the commander, the caution is *t*² / (*t*² + 450²) (`DGUN_CALM`), and the 3000 counts for as much as
+  the caution leaves: 0.92 with one Peewee at a whole commander, 0.31 with ten seconds to live, 0.04 with three. The best target is fired
+  at if it gains more than it costs. So a solar collector goes for a fight, and a factory for the commander's life, but not for one
+  scout. An order whose shot has come to cost a quarter more than it gains is withdrawn. With no shot worth firing the commander goes on with its
+  work, and its laser fires at what is near by itself.
 
 ### Playing from what it has seen
 
@@ -1227,6 +1238,27 @@ and 100 matches won of 224, against 120; 17 and 16 lost, against 9). Not kept.
 None of the rules made from the reading won: what a reading finds is where units die and what kills them, and a rule
 that keeps units from there also keeps them from what they were doing. What has won, every time, is something the
 mod could not do before (fire the D-gun, bomb, raid), a fault put right, or the builders' time.
+
+**The D-gun and its own side** (2026-12-26, issue 13). In a playtest the commander D-gunned its own factory while aiming at an
+attacker. What the shot does, from the unit data and a trace of it: it flies 240 world units from the muzzle whatever it is aimed
+at, and hits (`noexplode`) do not end it. It does its 30000 damage only where it goes off, to all within 24 world units, less towards the edge: at a
+unit of another player, an ally's too, at a tree or a wreck, and each tick that it is under the ground. It passes over the player's
+own units: a factory in line with an enemy well behind it is not touched. But the factory an enemy stands beside is
+hit with it, and, since the shot is aimed low and goes into the ground, so is what stands just behind the enemy.
+
+In set scenes the build before killed the lab with an enemy at either side of it, and with one that ran behind it after
+the order; this build held its fire in all three, fired as before at an enemy in the clear, and fired with the commander at 150 health, and through a
+solar collector at six A.K.s. Against the build before, 64 matches: 3 won, 4 lost, 57 not ended, 0.49 (0.50). A match, for this build and the other:
+
+| | This build | The build before |
+| --- | --- | --- |
+| D-gun shots | 26.3 | 30.0 |
+| enemy metal killed by them | 450 | 486 |
+| own metal killed by them | 16 | 43 |
+| own factories killed, in all 64 | 0 | 1 |
+
+No one of these differences is beyond chance (the shots differ by 3.7, with a standard error of 8.8): the fault is too rare in matches between
+two computer players to measure there, and the scenes are what shows it put right. In 32 of the matches it held its fire 20 times, for some 780 shots fired.
 
 ### Seeing only what it has seen, in every part
 
