@@ -29,7 +29,7 @@ def rows_of(log, player):
 
 
 def account(rows):
-    a = dict.fromkeys("seconds away lost killed_b lost_b lost_b_away waves joins anyway trickle reused recalls needless failing aimless wentin attacked emptied bare".split(), 0)
+    a = dict.fromkeys("seconds away lost killed_b lost_b lost_b_away waves joins anyway bodies trickle reused recalls needless failing aimless wentin attacked emptied bare".split(), 0)
     a["least"] = None
     before, recall = None, None
     for tick, r in rows:
@@ -41,7 +41,8 @@ def account(rows):
         a["waves"] += bool(left)
         a["joins"] += joined
         a["anyway"] += bool(r["flags"] & ANYWAY)
-        a["trickle"] += 0 if left else joined
+        a["trickle"] += 0 if left or joined > 5 else joined
+        a["bodies"] += not left and joined > 5
         a["failing"] += bool(r["flags"] & FAILING)
         a["aimless"] += bool(r["flags"] & AIMLESS)
         a["wentin"] += bool(r["flags"] & WENT_IN)
@@ -79,7 +80,7 @@ def show(name, accounts):
     print(
         f"{name}: {len(accounts)} players, a match: units lost {total['lost'] / n:.1f}, enemy buildings lost {total['killed_b'] / n:.1f}"
         f" ({total['lost'] / max(total['killed_b'], 1):.2f} units each), own buildings lost {total['lost_b'] / n:.1f} ({total['lost_b_away'] / n:.1f} with the wave away)\n"
-        f"  waves {total['waves'] / n:.1f} (whatever the odds {total['anyway'] / n:.1f}), joined later {total['trickle'] / n:.1f}, by a dead one's place {total['reused'] / n:.1f};"
+        f"  waves {total['waves'] / n:.1f} (whatever the odds {total['anyway'] / n:.1f}), waves that followed {total['bodies'] / n:.1f}, joined in fives or fewer {total['trickle'] / n:.1f}, by a dead one's place {total['reused'] / n:.1f};"
         f" left with an attacker at the base {total['emptied'] / n:.1f}\n"
         f"  a wave out {100 * away / seconds:.0f}% of the time, fewer than three at home in {100 * total['bare'] / away:.0f}% of that;"
         f" the fewest at home {min(leasts, default=-1)} (mean of the matches {sum(leasts) / max(len(leasts), 1):.1f}); base attacked {100 * total['attacked'] / seconds:.0f}%\n"

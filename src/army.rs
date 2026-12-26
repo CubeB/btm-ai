@@ -707,7 +707,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             if called {
                 home = Some(*memory);
             }
-            *memory = Memory { since: now, stuck: memory.stuck, gave_up_at: memory.gave_up_at, regroup: called && !HOMEWARD, holding: memory.holding, ..NO_MEMORY };
+            *memory = Memory { since: now, stuck: memory.stuck, gave_up_at: memory.gave_up_at, regroup: called, holding: memory.holding, ..NO_MEMORY };
             if called_back {
                 memory.recalled = true;
                 memory.clear_at = now;
@@ -730,8 +730,13 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     }
     // After a wave came home, the next leaves with the units that stand at the rally point (the ones that came home
     // among them), not with all that live: those still on their way would be sent out again before they arrived.
-    let ready = if memory.regroup { waiting } else { all };
-    let mut leaves = !memory.attacking && !ended && !losing && !shut && (ready >= WAVE_SIZE || (ready >= WAVE_LEAST && now.wrapping_sub(memory.since) >= PATIENCE));
+    let ready = if memory.regroup && !HOMEWARD { waiting } else { all };
+    // (`HOMEWARD`: the next waits until those of the last are home, for as long as `RETURN_WAIT`.)
+    let returning = HOMEWARD
+        && memory.regroup
+        && now.wrapping_sub(memory.since) < RETURN_WAIT
+        && army().any(|u| goes(u.def()) && !memory.in_wave(u) && distance(u.cell(), world.home) > DEFEND);
+    let mut leaves = !memory.attacking && !ended && !losing && !shut && !returning && (ready >= WAVE_SIZE || (ready >= WAVE_LEAST && now.wrapping_sub(memory.since) >= PATIENCE));
     // A wave leaves for what it is strong enough for, or whatever the odds when the metal store is full.
     if wave::WAVE_ODDS > 0.0 && leaves {
         let goal = wave::choose(slot, world, fresh);
@@ -920,6 +925,8 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
 
 /// With one of these a wave that ends may be far from the base, and its units leave again only once they are home.
 const HOMEWARD: bool = wave::WAVE_ODDS > 0.0 || wave::GATHER || wave::RECALL;
+/// The longest a wave waits for those of the one before to come home, in ticks (90 seconds).
+const RETURN_WAIT: u32 = 2700;
 /// A wave gathers anew for a target this many cells from all of it.
 const AFRESH: i32 = 48;
 

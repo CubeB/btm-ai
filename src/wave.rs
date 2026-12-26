@@ -396,7 +396,7 @@ pub fn event(what: u32, joined: u32) {
 ///   the units called back are kept + 64 x the land is split + 128 x the waves were found not to arrive, + the events of
 ///   the pass (`LEFT` and the rest);
 /// - 9: the player's finished buildings, 10: the enemy's;
-/// - 11: the army's units, 12: the units that joined the wave in the pass + 1000 x the marks of the wave on units that are not finished;
+/// - 11: the army's units, 12: the units that joined the wave in the pass + 1000 x the fighting units being built that have the mark of the wave;
 /// - 13: the power of what guards the target, 14: the enemy commander's health (-1: none), 15: the cells from the base to the target.
 pub fn trace<I: Iterator<Item = Unit>>(slot: u32, memory: &Memory, world: &World, army: impl Fn() -> I) {
     if !TRACE {
@@ -432,7 +432,7 @@ pub fn trace<I: Iterator<Item = Unit>>(slot: u32, memory: &Memory, world: &World
         buildings(me),
         theirs,
         army().count() as i32,
-        joined as i32 + 1000 * me.units().filter(|u| u.unfinished() && memory.in_wave(*u)).count() as i32,
+        joined as i32 + 1000 * me.units().filter(|u| u.unfinished() && is_fighter(u.def()) && memory.in_wave(*u)).count() as i32,
         target.map_or(0.0, |t| guarded(slot, sight::cell(slot, t))) as i32,
         world.commander.map_or(-1, |c| sight::health_percent(slot, c) as i32),
         target.map_or(-1, |t| distance(world.home, sight::cell(slot, t))),
