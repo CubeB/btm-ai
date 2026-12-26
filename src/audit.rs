@@ -78,7 +78,7 @@ fn held(_slot: u32) -> &'static mut [Held; BUILDERS] {
 pub fn class_of(want: Want) -> u32 {
     match want {
         Want::Extractor => 1,
-        Want::Energy => 2,
+        Want::Energy | Want::Vent => 2,
         Want::Factory => 3,
         Want::Maker => 4,
         Want::Tower | Want::Post | Want::OtherTower => 5,

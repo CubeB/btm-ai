@@ -223,7 +223,8 @@ fn best_built(def: Def, want: Want, rating: impl Fn(Def) -> f32) -> Option<u32> 
     let mut best: Option<(u32, f32)> = None;
     for kind in def.builds() {
         let made = Def::of_kind(kind);
-        if fits(made, want) {
+        // Vent: a type that stands on a vent has no site round the base.
+        if fits(made, want) && !(want == Want::Energy && super::vent::passed_over(made)) {
             let r = rating(made);
             if best.is_none_or(|(_, most)| r > most) {
                 best = Some((kind, r));

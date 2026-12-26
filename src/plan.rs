@@ -26,6 +26,11 @@ pub mod sea;
 #[path = "guard.rs"]
 pub mod guard;
 
+/// Vents and wind: the geothermal plant's own want, and how an energy building is rated. A part of the plan, so that it
+/// uses the plan's sites; every place that asks it is marked "Vent".
+#[path = "vent.rs"]
+mod vent;
+
 /// What a builder may be asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Want {
@@ -42,6 +47,8 @@ pub enum Want {
     OtherTower,
     /// An energy storage building (`energy::STORE`).
     Storage,
+    /// Vent: an energy building that stands on a vent (`vent::wanted`).
+    Vent,
 }
 
 /// A site that was ordered built on: kept for a while so that a second builder is not sent to it, and so that a site
@@ -138,6 +145,8 @@ pub struct Memory {
     /// as the pass in hand found it.
     dry: bool,
     barren: bool,
+    /// Vent: whether the map has one, once it has been looked for.
+    vents: Option<bool>,
     /// Second tier: what it keeps.
     tier: tier::Memory,
     /// Guard: what it keeps.
@@ -158,6 +167,7 @@ pub const NO_MEMORY: Memory = Memory {
     next_bar: 0,
     dry: false,
     barren: false,
+    vents: None,
     tier: tier::NO_MEMORY,
     guard: guard::NO_MEMORY,
 };
@@ -497,7 +507,7 @@ const FACTORY_INCOME: f32 = knob!("FACTORY_INCOME", 0);
 const CONSTRUCTORS_PER: u32 = knob!("CONSTRUCTORS_PER", 0) as u32;
 const CONSTRUCTORS_MOST: u32 = knob!("CONSTRUCTORS_MOST", 6) as u32;
 
-pub const WANTS: usize = 7;
+pub const WANTS: usize = 8;
 
 /// The wants of a builder, most needed first.
 fn wants(player: Player, c: &Census, memory: &Memory, now: u32) -> [Option<Want>; WANTS] {
@@ -583,6 +593,10 @@ fn wants(player: Player, c: &Census, memory: &Memory, now: u32) -> [Option<Want>
     if (metal_rich || outgrown) && factories < FACTORIES {
         add(Want::Factory);
     }
+    // Vent: a geothermal plant on a free vent, one at a time.
+    if vent::wanted(player, memory, now) {
+        add(Want::Vent);
+    }
     // Extractors have no ceiling. With nowhere left for one: energy to spare made into metal, and then the energy to run
     // more of everything. A full store needs no more: what the metal makers take is energy that was to spare.
     add(Want::Extractor);
@@ -640,13 +654,14 @@ pub fn fits(def: Def, want: Want) -> bool {
         Want::Tower => !def.is_builder() && !def.extracts_metal() && !def.makes_metal() && !is_energy(def) && def.firepower() > 0.0 && !(guard::KINDS_APART && def.anti_air().is_some()),
         Want::Post => guard::is_gun(def),
         Want::OtherTower => false,
+        Want::Vent => is_energy(def) && def.needs_vent(),
         Want::Storage => crate::energy::is_store(def),
     }
 }
 
 /// How good a type is for a want: more is better. Most are the cheaper the better; a factory is first one that makes
 /// units that can reach the enemy, then the cheaper, counting what the player has of it already; an energy building is
-/// rated by the energy it gives for its metal.
+/// rated by the energy it gives for what it costs (`vent::rate_energy`).
 fn rate(def: Def, kind: u32, want: Want, player: Player, world: &World) -> f32 {
     let cost = def.metal_cost().max(1.0);
     match want {
@@ -655,7 +670,7 @@ fn rate(def: Def, kind: u32, want: Want, player: Player, world: &World) -> f32 {
         Want::Tower if TOWER_BY_WORTH => crate::army::sqrt(def.max_health() as f32 * def.firepower()) / cost,
         // Guard: the strongest the player can pay for (`guard::rate_gun`).
         Want::Tower | Want::Post | Want::OtherTower => guard::rate_gun(def, player).unwrap_or(-cost),
-        Want::Energy => def.energy_out() / cost,
+        Want::Energy | Want::Vent => vent::rate_energy(def),
         Want::Factory => {
             // Air arm: while an aircraft plant is wanted, one comes before every other factory (`air::AIR`).
             if let Some(rating) = crate::air::rate_plant(def) {
@@ -695,6 +710,10 @@ fn choose(builder: Unit, want: Want, skip: usize, world: &World) -> Option<u32> 
             let def = Def::of_kind(kind);
             // Sea: what is built on water fits by the sea's own test, and a ship builds nothing else.
             if !sea::fits(builder, def, want).unwrap_or_else(|| fits(def, want)) || passed[..round].contains(&kind) {
+                continue;
+            }
+            // Vent: a type that stands on a vent has a want of its own, and is not tried on the grid.
+            if want == Want::Energy && vent::passed_over(def) {
                 continue;
             }
             let rating = rate(def, kind, want, Player::of_slot(builder.owner()), world);
@@ -1038,6 +1057,10 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
     if want == Want::Post {
         return guard::build(builder, player, memory, world, now);
     }
+    // Vent: the plant goes where the vent is.
+    if want == Want::Vent {
+        return vent::build(builder, player, memory, world, now);
+    }
     let place = match want {
         Want::Tower => Some(world.front),
         Want::Factory => Some(world.home),
@@ -1073,7 +1096,7 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
                 }
                 site
             }
-            Want::Tower | Want::Post | Want::OtherTower => base_site(def, front, builder, player, memory, now),
+            Want::Tower | Want::Post | Want::OtherTower | Want::Vent => base_site(def, front, builder, player, memory, now),
             Want::Factory | Want::Storage => base_site(def, home, builder, player, memory, now),
             Want::Energy | Want::Maker => {
                 let afield = BUILD_AFIELD > 0 && out > BUILD_AFIELD;
