@@ -38,7 +38,7 @@ const DANGER: f32 = 300.0;
 const GROUP: i32 = 96;
 
 /// A D-gun shot is weighed (`Weighed`): what it costs the player and its allies, times the caution, against what it gains.
-const WEIGH: bool = crate::knob::knob!("DGUN_COST", 0) != 0.0;
+const WEIGH: bool = crate::knob::knob!("DGUN_COST", 1) != 0.0;
 /// A factory counts this many times its metal, for what it would have made.
 const FACTORY_WORTH: f32 = crate::knob::knob!("DGUN_FACTORY", 3);
 /// The caution is a half when the enemies in sight would kill the commander in this many ticks (15 seconds), near 1 when
