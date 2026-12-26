@@ -4,6 +4,7 @@
 
 use crate::level::level;
 use crate::keep::FOES as TABLE;
+use crate::plan::danger;
 use crate::army::{self, World};
 use crate::game::{self, Def, Player, Shot, Unit};
 use crate::sight;
@@ -406,7 +407,12 @@ fn dgun(slot: u32, world: &World, f: &Field) {
     // commander home.
     if LEASH > 0 {
         let chased = commander.order_target().filter(|t| t.owner() != slot && !me.allied_with(t.owner()));
-        if chased.is_some_and(|t| !sight::visible(t) || !within(at, place(t), range + if leashed { MARGIN } else { HUNT })) {
+        // Danger: nor is it walked after where that has become unsafe.
+        let unsafe_walk = |t: Unit| {
+            let walks = commander.special_target() == Some(t) && !within(at, place(t), range + MARGIN);
+            walks && !danger::around(commander, range + HUNT).may_walk(commander, place(t), range - SHORT as i32)
+        };
+        if chased.is_some_and(|t| !sight::visible(t) || !within(at, place(t), range + if leashed { MARGIN } else { HUNT }) || unsafe_walk(t)) {
             game::order_move(commander, army::world_pos(home));
             return;
         }
@@ -444,7 +450,11 @@ fn dgun(slot: u32, world: &World, f: &Field) {
             return None;
         }
         let mut best: Option<(f32, Unit)> = None;
-        let targets = |reach: i32| f.foes().filter(move |foe| !foe.commander && (level().dgun < 2 || foe.armed) && within(at, foe.pos, reach));
+        // Danger: one out of reach is walked up to only where that is safe (`danger::Threats::may_walk`).
+        let threats = danger::around(commander, reach);
+        let walk_to = |foe: &Foe| within(at, foe.pos, range + MARGIN) || threats.may_walk(commander, foe.pos, range - SHORT as i32);
+        let walk_to = &walk_to;
+        let targets = |reach: i32| f.foes().filter(move |foe| !foe.commander && (level().dgun < 2 || foe.armed) && within(at, foe.pos, reach) && walk_to(foe));
         let fire_around = |foe: &Foe| -> f32 { f.foes().filter(|o| o.armed && within(o.pos, foe.pos, GROUP)).map(|o| o.firepower).sum() };
         for foe in targets(reach) {
             let group = fire_around(&foe);
