@@ -111,6 +111,39 @@ const AIR_GROUND: bool = knob!("AIR_GROUND", 0) != 0.0;
 /// where the land is split). They are the only attack there, and kept at home they wait for a gap that the enemy
 /// does not leave.
 const AIR_BRAVE: u32 = knob!("AIR_BRAVE", 6) as u32;
+/// Where the land is not split, what the bombers do besides when no target is left that no anti-air weapon reaches,
+/// each behind its own knob. More targets: factories, anti-air and gun towers, and, last, the other buildings.
+const AIR_MORE: bool = knob!("AIR_MORE", 0) != 0.0;
+/// The anti-air weapons themselves are targets, the one that the fewest weapons reach first, to open a gap.
+const AIR_BREAK: bool = knob!("AIR_BREAK", 0) != 0.0;
+/// The targets of old are targets too where weapons reach them, and the bombers that go at anything the weapons reach
+/// meet outside their reach first and go in together. (Without it each goes in when it gets there.)
+const AIR_GATHER: bool = knob!("AIR_GATHER", 0) != 0.0;
+/// With no other target, the bombers go at the enemy's units on the ground that are at the base.
+const AIR_DEFEND: bool = knob!("AIR_DEFEND", 0) != 0.0;
+/// The bombers go at what weapons reach when there are `AIR_SPARE` more of them than the weapons that reach that
+/// target; and one fewer when none has had anything to do for `AIR_PATIENCE` ticks (0: always the same).
+const AIR_SPARE: u32 = knob!("AIR_SPARE", 2) as u32;
+const AIR_PATIENCE: u32 = knob!("AIR_PATIENCE", 0) as u32;
+/// Whether the bombers ever go at what weapons reach where the land is not split.
+const DARES: bool = AIR_MORE || AIR_BREAK || AIR_GATHER;
+/// What those are worth: a factory, a gun tower, a building of no other kind, and an anti-air unit that moves.
+const WORTH_FACTORY: f32 = 10.0;
+const WORTH_TOWER: f32 = 2.0;
+const WORTH_MINOR: f32 = 1.0;
+const WORTH_MOVING_GUN: f32 = 2.0;
+/// An enemy at the base that moves, against one that stands still: a bomb takes two seconds to fall.
+const WORTH_MOVING: f32 = 0.25;
+/// Bombers meet at least this many cells from their target, and count as there within `MET` cells of the place.
+const MEET: [i32; 4] = [44, 56, 72, 96];
+const MET: i32 = 14;
+/// They go in without those still on their way after `MEET_LONG` ticks, when they are enough, and give the target up
+/// after `MEET_MOST` when they are not.
+const MEET_LONG: u32 = 900;
+const MEET_MOST: u32 = 2700;
+/// With this knob, and `DEBUG`, the debug numbers are the bombers' account (`account`).
+const AIR_TRACE: bool = knob!("AIR_TRACE", 0) != 0.0;
+const TRACE: bool = sight::TRACE || AIR_TRACE;
 /// The cells added to the way to a target: two targets near a bomber count alike.
 const WAY: i32 = 24;
 /// A building that is there for its energy gives at least this much (as the plan's `ENERGY_WORTH`).
@@ -126,6 +159,8 @@ const UNSEEN_FOR: u32 = knob!("AIR_UNSEEN", 18000) as u32;
 /// The places kept where a bomber was fired at, and the bombers whose health is kept from pass to pass.
 const UNSEEN: usize = 4;
 const WATCHED: usize = 8;
+/// The enemy's units at the base of which it is kept where they were (`AIR_DEFEND`).
+const STOOD: usize = 8;
 /// With `Level::fog`: an enemy aircraft counts among those the enemy has for this long after it was last seen, in
 /// ticks (three minutes): one that has flown out of sight is not gone.
 const CRAFT_FOR: u32 = 5400;
@@ -138,6 +173,20 @@ const EXPECT: u32 = knob!("AIR_EXPECT", 14400) as u32;
 /// With `Level::fog`: the bomber that goes to look keeps this many cells from where an enemy started: where the
 /// anti-air weapons of a base reach, seen or not.
 const LOOK_OUT: i32 = 54;
+
+/// A target that weapons reach, and the bombers' way to it together.
+#[derive(Clone, Copy)]
+struct Strike {
+    /// The target, by its place in the unit table.
+    aim: u32,
+    /// Where they meet, and since when they have been at it.
+    from: Cell,
+    begun: u32,
+    /// The bombers it takes.
+    needed: u32,
+    /// They have gone in.
+    going: bool,
+}
 
 /// What the air arm keeps for a player from pass to pass.
 #[derive(Clone, Copy)]
@@ -170,7 +219,29 @@ pub struct Memory {
     kills: u32,
     looks: u32,
     aims: [(u16, u8); WATCHED],
+    /// The target the bombers go at together, and the tick at which a bomber last had something to do (`DARES`).
+    strike: Option<Strike>,
+    busy: u32,
+    /// With `AIR_DEFEND`: where the enemy's units at the base were at the last pass, by their places in the unit table.
+    stood: [(u16, i16, i16); STOOD],
+    account: Account,
 }
+
+/// The bombers' account, for the trace: the passes of a bomber (one a second), those it had nothing to do in, the
+/// seconds that none has had anything to do now and at the longest, the attacks begun together, and the targets that
+/// died with a bomber on them by what they were (`sort_of`), with what each bomber was last on.
+#[derive(Clone, Copy)]
+struct Account {
+    passes: u32,
+    idle: u32,
+    still: u32,
+    longest: u32,
+    strikes: u32,
+    died: [u16; SORTS],
+    aims: [u8; WATCHED],
+}
+
+const NO_ACCOUNT: Account = Account { passes: 0, idle: 0, still: 0, longest: 0, strikes: 0, died: [0; SORTS], aims: [0; WATCHED] };
 
 pub const NO_MEMORY: Memory = Memory {
     ready: false,
@@ -190,6 +261,10 @@ pub const NO_MEMORY: Memory = Memory {
     kills: 0,
     looks: 0,
     aims: [(0, 0); WATCHED],
+    strike: None,
+    busy: 0,
+    stood: [(0, 0, 0); STOOD],
+    account: NO_ACCOUNT,
 };
 
 impl Memory {
@@ -366,7 +441,7 @@ pub fn look(slot: u32, memory: &mut Memory, world: &World) {
         flying = 1;
     }
     memory.most = memory.most.max(flying);
-    if sight::TRACE {
+    if TRACE {
         let now = game::ticks();
         if memory.answered == 0 && memory.most > 0 {
             memory.answered = now;
@@ -574,8 +649,26 @@ struct Target {
     need: u32,
     sent: u32,
     /// The anti-air weapons that reach it: with any, it is a target only for bombers enough to go in all the same
-    /// (`AIR_BRAVE`).
+    /// (`AIR_BRAVE`, `AIR_SPARE`).
     cover: u32,
+    rank: Rank,
+}
+
+/// Which targets come before which, where the land is not split.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Rank {
+    First,
+    /// A building of no kind that matters: what weapons reach may come before it.
+    Minor,
+    /// A unit at the base, when there is nothing else.
+    Attacker,
+}
+
+impl Target {
+    /// What it is worth for the bombers it takes and the weapons that reach it, wherever it is.
+    fn value(&self) -> f32 {
+        self.worth / (army::sqrt(self.need as f32) * (1 + self.cover) as f32)
+    }
 }
 
 /// What an enemy unit is worth to the bombers, if it is one of their targets. `all`: every unit on the ground is one.
@@ -593,6 +686,27 @@ fn target_worth(known: &sight::Known, all: bool) -> Option<f32> {
         Some(if def.mobile() { WORTH_UNIT } else { WORTH_BUILDING })
     } else {
         None
+    }
+}
+
+/// What an enemy unit that is none of the targets of old (`target_worth`) is worth to the bombers where the land is
+/// not split, and its rank. `cover`: the anti-air weapons that reach it.
+fn further_worth(def: Def, cover: u32) -> Option<(f32, Rank)> {
+    if def.flies() {
+        None
+    } else if def.anti_air().is_some() && (!def.mobile() || is_gun(def)) {
+        let wanted = if cover > 0 { AIR_BREAK } else { AIR_MORE && !def.mobile() };
+        wanted.then_some((if def.mobile() { WORTH_MOVING_GUN } else { WORTH_GUN }, Rank::First))
+    } else if !AIR_MORE || def.mobile() {
+        None
+    } else if def.is_builder() {
+        Some((WORTH_FACTORY, Rank::First))
+    } else if cover > 0 {
+        None
+    } else if def.armed() {
+        Some((WORTH_TOWER, Rank::First))
+    } else {
+        Some((WORTH_MINOR, Rank::Minor))
     }
 }
 
@@ -648,7 +762,7 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
             *kept = 0;
         }
     }
-    if fog() || sight::TRACE {
+    if fog() || TRACE {
         for entry in &mut memory.watched {
             if entry.0 != 0 && !flight[..count].iter().flatten().any(|u: &Unit| u.number() as u16 == entry.0) {
                 *entry = (0, 0);
@@ -658,6 +772,9 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
     }
     trace_kills(slot, memory);
     if count == 0 {
+        memory.strike = None;
+        memory.busy = game::ticks();
+        memory.account.still = 0;
         return;
     }
     let bomb = flight[0].and_then(|u: Unit| u.def().bomb()).unwrap_or(1).max(1);
@@ -702,7 +819,7 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
                 fled |= 1 << i;
             }
         }
-    } else if sight::TRACE {
+    } else if TRACE {
         for &bomber in flight[..count].iter().flatten() {
             memory.hurt(bomber);
         }
@@ -723,29 +840,87 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
                 let need = if known.def.is_commander() { COMMANDER_NEED } else { known.health.div_ceil(BOMBS_HIT * bomb).max(1) };
                 let cover = if all { guns.iter().filter(|&&(gun, reach)| distance(gun, known.cell) <= reach).count() as u32 } else { 0 };
                 let worth = if cover > 0 && known.def.anti_air().is_some() { WORTH_GUN } else { worth };
-                targets[target_count] = Some(Target { unit: known.unit, cell: known.cell, worth, need, sent: 0, cover });
+                targets[target_count] = Some(Target { unit: known.unit, cell: known.cell, worth, need, sent: 0, cover, rank: Rank::First });
+                target_count += 1;
+            }
+        }
+    }
+    let covering = |at: Cell| guns.iter().filter(|&&(gun, reach)| distance(gun, at) <= reach).count() as u32;
+    // Where the land is not split, what is a target besides (`DARES`, `AIR_DEFEND`), after those above.
+    if !all && (DARES || AIR_DEFEND) {
+        let stood = memory.stood;
+        let mut standing = 0;
+        memory.stood = [(0, 0, 0); STOOD];
+        for known in sight::enemy(slot).filter(|k| k.fresh() && !k.def.flies() && !k.unit.submerged()) {
+            let cover = covering(known.cell);
+            let def = known.def;
+            let further = match target_worth(&known, false) {
+                Some(worth) => (cover > 0 && AIR_GATHER).then_some((worth, Rank::First)),
+                None => further_worth(def, cover),
+            };
+            // An enemy at the base, seen now: the bombers know that it stands still by where it was a second ago.
+            let attacks = AIR_DEFEND && def.mobile() && def.armed() && !def.is_commander() && !known.unfinished && known.visible;
+            let further = if attacks && distance(known.cell, world.home) <= army::DEFEND {
+                let place = (known.unit.number() as u16, known.cell.x as i16, known.cell.y as i16);
+                if standing < STOOD {
+                    memory.stood[standing] = place;
+                    standing += 1;
+                }
+                let worth = if stood.contains(&place) { WORTH_UNIT } else { WORTH_UNIT * WORTH_MOVING };
+                (cover == 0 || count as u32 >= cover + AIR_SPARE).then_some((worth, Rank::Attacker))
+            } else {
+                further
+            };
+            if let Some((worth, rank)) = further.filter(|_| target_count < TARGETS) {
+                let need = if def.is_commander() { COMMANDER_NEED } else { known.health.div_ceil(BOMBS_HIT * bomb).max(1) };
+                targets[target_count] = Some(Target { unit: known.unit, cell: known.cell, worth, need, sent: 0, cover, rank });
                 target_count += 1;
             }
         }
     }
     // What the weapons reach is a target all the same for bombers enough: two more than the weapons, to `AIR_BRAVE`.
     let brave = all && AIR_BRAVE > 0 && count as u32 >= AIR_BRAVE.min(guns.len() as u32 + 2);
-    let dared = |x: &Target| x.cover == 0 || brave;
     let targets = &mut targets[..target_count];
     // The unit a bomber is on: only an attack names one (an order to go to a place keeps other things there).
     let aim_of = |bomber: Unit| bomber.order().filter(|o| o.kind() == ORDER_STRIKE).and_then(|o| o.target());
+    // Where the land is not split: what the bombers that nothing uncovered has a use for go at together.
+    if !all && DARES {
+        let taken = |x: &Target| x.cover == 0 && x.rank == Rank::First;
+        let on = |u: Unit, test: &dyn Fn(&Target) -> bool| aim_of(u).is_some_and(|aim| targets.iter().flatten().any(|x| x.unit == aim && test(x)));
+        let ours = |i: usize, u: Unit| fled & (1 << i) == 0 && !on(u, &taken);
+        let spare = (0..count).filter(|&i| flight[i].is_some_and(|u| ours(i, u))).count() as u32;
+        memory.strike = memory.strike.filter(|s| {
+            let there = targets.iter().flatten().any(|x| x.unit.number() == s.aim && x.cover > 0);
+            let on_it = flight[..count].iter().flatten().any(|&u| on(u, &|x| x.unit.number() == s.aim));
+            there && if s.going { on_it } else { spare >= s.needed && now.wrapping_sub(s.begun) <= MEET_MOST }
+        });
+        if memory.strike.is_none() {
+            let long = AIR_PATIENCE > 0 && now.wrapping_sub(memory.busy) > AIR_PATIENCE;
+            memory.strike = choose(targets, guns, world.home, spare + long as u32, now).map(|s| Strike { needed: s.needed - long as u32, ..s });
+        }
+    }
+    let strike = memory.strike;
+    // (Those that go at the target together have gone in, or go in one by one.)
+    let dared = |x: &Target| {
+        let struck = strike.is_some_and(|s| s.aim == x.unit.number() && (s.going || !AIR_GATHER));
+        x.cover == 0 || brave || (!all && (struck || x.rank == Rank::Attacker))
+    };
     for &bomber in flight[..count].iter().flatten() {
         if let Some(target) = aim_of(bomber).and_then(|aim| targets.iter_mut().flatten().find(|x| x.unit == aim && dared(x))) {
             target.sent += 1;
         }
     }
-    if sight::TRACE {
+    if TRACE {
         for (i, &bomber) in flight[..count.min(WATCHED)].iter().enumerate() {
             if let Some(aim) = bomber.and_then(aim_of) {
                 memory.aims[i] = (aim.number() as u16, 0);
+                memory.account.aims[i] = sort_of(aim.def());
             }
         }
     }
+    // The bombers that go at the target of `strike`, and those with nothing to do.
+    let (mut party, mut idle) = (0u32, 0u32);
+    let homewards = |o: &game::Order| o.kind() == ORDER_FLY && distance(o.cell(), world.home) <= ARRIVING;
     for (i, &bomber) in flight[..count].iter().enumerate() {
         let Some(bomber) = bomber else { continue };
         // Sight: one that has just been fired at by a weapon not seen is on its way home.
@@ -778,14 +953,27 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
                         }
                     }
                 }
+                // From a target that weapons reach, the way that the fewest reach: straight on, or back where it met.
+                if let Some(s) = strike.filter(|s| s.going || !AIR_GATHER).filter(|_| guns.iter().any(|&(gun, reach)| distance(gun, aim) <= reach)) {
+                    let on = beside(aim, Cell { x: 2 * aim.x - at.x, y: 2 * aim.y - at.y }, MEET[1]);
+                    back = if at != aim && !reached(on) && crossed(guns, aim, on) <= crossed(guns, aim, s.from) { on } else { s.from };
+                }
                 game::order_move(bomber, army::world_pos(back));
             }
             continue;
         }
         // One on its way to a place is left to it until it is there. Any other has nothing to do: it has no order, or
         // one to land where it is, or one of the game's own to look for an enemy, or to attack one it has found.
-        if order.is_some_and(|o| o.kind() == ORDER_FLY && distance(at, o.cell()) > ARRIVING) {
-            continue;
+        // (With a use for those at home, one on its way there is called back.)
+        if let Some(order) = order.filter(|o| o.kind() == ORDER_FLY && distance(at, o.cell()) > ARRIVING) {
+            if !homewards(&order) {
+                party |= (strike.is_some_and(|s| distance(order.cell(), s.from) <= ARRIVING) as u32) << i;
+                continue;
+            }
+            if all || !(DARES || AIR_DEFEND) {
+                idle += 1;
+                continue;
+            }
         }
         // Where this bomber's run at a target begins: where it is, when that is neither too near for a run nor far,
         // and else the place `RUN` cells from the target on its side. None where an anti-air weapon reaches the way.
@@ -803,7 +991,7 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
             for full in [false, true] {
                 for (i, x) in targets.iter().enumerate() {
                     let Some(x) = x else { continue };
-                    if x.cover == 0 && (full || x.sent < x.need) && best.is_none_or(|(s, _)| score(x) > s) && start(x.cell).is_some() {
+                    if x.cover == 0 && x.rank == Rank::First && (full || x.sent < x.need) && best.is_none_or(|(s, _)| score(x) > s) && start(x.cell).is_some() {
                         best = Some((score(x), i));
                     }
                 }
@@ -822,6 +1010,30 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
                     }
                 }
             }
+            // Where the land is not split: a building of no kind that matters, or the target of the bombers together
+            // if that is worth more; and with neither, an enemy at the base.
+            if best.is_none() && !all && (DARES || AIR_DEFEND) {
+                for rank in [Rank::Minor, Rank::Attacker] {
+                    for (i, x) in targets.iter().enumerate() {
+                        let Some(x) = x.as_ref().filter(|x| x.rank == rank) else { continue };
+                        if best.is_none_or(|(s, _)| score(x) > s) && (x.cover > 0 || start(x.cell).is_some()) {
+                            best = Some((score(x), i));
+                        }
+                    }
+                    let together = strike.and_then(|s| targets.iter().flatten().find(|x| x.unit.number() == s.aim));
+                    if let Some(together) = together {
+                        if best.and_then(|(_, i)| targets[i]).is_none_or(|x| x.value() < together.value()) {
+                            party |= 1 << i;
+                        }
+                    }
+                    if best.is_some() || party & (1 << i) != 0 {
+                        break;
+                    }
+                }
+            }
+        }
+        if party & (1 << i) != 0 {
+            continue;
         }
         if let Some(target) = best.and_then(|(_, i)| targets[i].as_mut()) {
             let aim = target.unit;
@@ -855,20 +1067,118 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
             }
         }
         // With nothing to attack it goes home.
-        if distance(at, world.home) > AWAY {
+        idle += 1;
+        if distance(at, world.home) > AWAY && !order.is_some_and(|o| homewards(&o)) {
             game::order_move(bomber, home);
         }
     }
+    if let Some(s) = strike {
+        together(&flight[..count], party, targets, s, memory);
+    }
+    if idle < count as u32 {
+        memory.busy = now;
+    }
+    if TRACE {
+        let a = &mut memory.account;
+        a.passes += count as u32;
+        a.idle += idle;
+        a.still = if idle < count as u32 { 0 } else { a.still + 1 };
+        a.longest = a.longest.max(a.still);
+    }
+}
+
+/// How many of the weapons reach the straight way from `a` to `b`.
+fn crossed(guns: &[(Cell, i32)], a: Cell, b: Cell) -> i32 {
+    guns.iter().filter(|&&(gun, reach)| passes(a, b, gun, reach)).count() as i32
+}
+
+/// The target that weapons reach for bombers that go in together, when there are enough of them for it: `AIR_SPARE`
+/// more than the weapons that reach it.
+fn choose(targets: &[Option<Target>], guns: &[(Cell, i32)], home: Cell, bombers: u32, now: u32) -> Option<Strike> {
+    let mut passed = [usize::MAX; 4];
+    for turn in 0..passed.len() {
+        let rating = |x: &Target| x.value() / (distance(x.cell, home) + WAY) as f32;
+        let mut best: Option<(f32, usize)> = None;
+        for (i, x) in targets.iter().enumerate() {
+            let Some(x) = x.as_ref().filter(|x| x.cover > 0 && x.rank == Rank::First && bombers >= x.cover + AIR_SPARE) else { continue };
+            if !passed.contains(&i) && best.is_none_or(|(b, _)| rating(x) > b) {
+                best = Some((rating(x), i));
+            }
+        }
+        let (_, i) = best?;
+        let target = targets[i]?;
+        if let Some(from) = meeting(target.cell, guns, home) {
+            return Some(Strike { aim: target.unit.number(), from, begun: now, needed: target.cover + AIR_SPARE, going: false });
+        }
+        passed[turn] = i;
+    }
+    None
+}
+
+/// Where bombers meet to go in at `aim`: a place that no weapon reaches, from which the fewest reach the way to the
+/// target, and none if it can be the way there.
+fn meeting(aim: Cell, guns: &[(Cell, i32)], home: Cell) -> Option<Cell> {
+    const SIDES: [(i8, i8); 16] =
+        [(2, 0), (2, 1), (2, 2), (1, 2), (0, 2), (-1, 2), (-2, 2), (-2, 1), (-2, 0), (-2, -1), (-2, -2), (-1, -2), (0, -2), (1, -2), (2, -2), (2, -1)];
+    let mut best: Option<(i32, Cell)> = None;
+    for far in MEET {
+        for (x, y) in SIDES {
+            let from = beside(aim, Cell { x: aim.x + x as i32, y: aim.y + y as i32 }, far);
+            // (One off the map has been brought back to its edge, and may be too near.)
+            if span(from, aim) < RUN_LEAST || guns.iter().any(|&(gun, reach)| distance(gun, from) <= reach) {
+                continue;
+            }
+            let cost = 100 * crossed(guns, home, from) + 40 * crossed(guns, from, aim) + span(from, aim) + span(home, from) / 2;
+            if best.is_none_or(|(b, _)| cost < b) {
+                best = Some((cost, from));
+            }
+        }
+    }
+    best.map(|(_, from)| from)
+}
+
+/// The bombers of `party` on their way to a target that weapons reach: they meet first (`AIR_GATHER`), and go in when
+/// enough of them are there, with all of them or after `MEET_LONG`. One that dies on the way is one fewer to wait for.
+fn together(flight: &[Option<Unit>], party: u32, targets: &[Option<Target>], strike: Strike, memory: &mut Memory) {
+    let Some(target) = targets.iter().flatten().find(|x| x.unit.number() == strike.aim) else { return };
+    let members = || flight.iter().enumerate().filter(|(i, _)| party & (1 << i) != 0).filter_map(|(_, u)| *u);
+    let met = |u: &Unit| distance(u.cell(), strike.from) <= MET;
+    let (all, there) = (members().count() as u32, members().filter(met).count() as u32);
+    let enough = there >= strike.needed && (there == all || game::ticks().wrapping_sub(strike.begun) > MEET_LONG);
+    let go = !strike.going && (enough || !AIR_GATHER);
+    if go && AIR_GATHER {
+        memory.strike = Some(Strike { going: true, ..strike });
+        memory.account.strikes += 1;
+    }
+    for bomber in members() {
+        if go && met(&bomber) {
+            memory.set_run(bomber, false);
+            if game::order_attack_unit(bomber, target.unit) {
+                continue;
+            }
+        }
+        // One that is there already flies on over the place: left to arrive it would land.
+        let bound = bomber.order().filter(|o| o.kind() == ORDER_FLY).map(|o| o.cell());
+        if bound.is_none_or(|to| distance(to, strike.from) > MET || distance(bomber.cell(), to) <= ARRIVING) {
+            let to = if distance(bomber.cell(), strike.from) > ARRIVING { strike.from } else { beside(strike.from, away_from(strike.from, target.cell), MET - 2) };
+            game::order_move(bomber, army::world_pos(to));
+        }
+    }
+}
+
+/// A place on the far side of `from` from `aim`.
+fn away_from(from: Cell, aim: Cell) -> Cell {
+    Cell { x: 2 * from.x - aim.x, y: 2 * from.y - aim.y }
 }
 
 /// A target that dies within this many passes of a bomber being on it was killed by the bombers: a bomb falls for
 /// two seconds, and the bomber is sent on meanwhile.
 const BOMBED: u8 = 6;
 
-/// With `sight::TRACE`, counts the targets that have died since the last pass, a bomber having been on them not long
+/// With `TRACE`, counts the targets that have died since the last pass, a bomber having been on them not long
 /// before. (It reads the records to tell, which nothing but the trace goes by.)
 fn trace_kills(slot: u32, memory: &mut Memory) {
-    if !sight::TRACE {
+    if !TRACE {
         return;
     }
     let me = Player::of_slot(slot);
@@ -880,6 +1190,7 @@ fn trace_kills(slot: u32, memory: &mut Memory) {
         let dead = Unit::at_number(number as u32).is_none_or(|u| u.owner() == slot || me.allied_with(u.owner()));
         let first = !memory.aims[..i].iter().any(|&(n, _)| n == number);
         memory.kills += (dead && first) as u32;
+        memory.account.died[memory.account.aims[i] as usize % SORTS] += (dead && first) as u16;
         memory.aims[i] = if dead || passes >= BOMBED { (0, 0) } else { (number, passes + 1) };
     }
 }
@@ -899,6 +1210,42 @@ pub fn trace(memory: &Memory) {
     game::mark(11, (memory.unseen_count * 1000 + memory.looks.min(999)) as i32);
     game::mark(12, (memory.made * 10000 + memory.lost * 100 + memory.made.saturating_sub(memory.lost)) as i32);
     game::mark(13, (memory.kills * 1000 + memory.runs.min(999)) as i32);
+}
+
+/// What a target is, for the bombers' account: 0 the commander, 1 an extractor, 2 a constructor, 3 a building for its
+/// energy, 4 a factory, 5 an anti-air weapon, 6 a gun tower, 7 another building, 8 another unit.
+const SORTS: usize = 9;
+
+fn sort_of(def: Def) -> u8 {
+    match () {
+        _ if def.is_commander() => 0,
+        _ if def.extracts_metal() => 1,
+        _ if plan::is_constructor(def) => 2,
+        _ if !def.mobile() && !def.is_builder() && !def.makes_metal() && def.energy_out() >= ENERGY_WORTH => 3,
+        _ if !def.mobile() && def.is_builder() => 4,
+        _ if def.anti_air().is_some() => 5,
+        _ if !def.mobile() && def.armed() => 6,
+        _ if !def.mobile() => 7,
+        _ => 8,
+    }
+}
+
+/// With `AIR_TRACE`, the bombers' account in place of all the debug numbers:
+/// - 0: the seconds that the bombers lived, together, 1: those with nothing to do, 2: the longest time in seconds
+///   that none had anything to do;
+/// - 3: bombers made, 4: lost, 5: runs flown, 6: attacks made together;
+/// - 7 to 15: the targets that died with a bomber on them, by what they were (`sort_of`).
+pub fn account(memory: &Memory) {
+    if !AIR_TRACE {
+        return;
+    }
+    let a = &memory.account;
+    let mut words = [0; 16];
+    let counts = [a.passes, a.idle, a.longest, memory.made, memory.lost, memory.runs, a.strikes];
+    for (word, count) in words.iter_mut().zip(counts.into_iter().chain(a.died.into_iter().map(u32::from))) {
+        *word = count as i32;
+    }
+    game::trace(&words);
 }
 
 /// Keeps the anti-air units at home: between the middle of the base and its front, where the enemy's aircraft come in.
