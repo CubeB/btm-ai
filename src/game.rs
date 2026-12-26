@@ -646,6 +646,7 @@ const WIND: bool = crate::knob::knob!("WIND", 1) != 0.0;
 const BURST: bool = crate::knob::knob!("BURST", 1) != 0.0;
 const DEF_COMMANDER: u32 = 0x1000;
 const DEF_FLYING: u32 = 0x800;
+const DEF_ISFEATURE: u32 = 0x100_0000;
 
 /// A unit type's definition.
 #[derive(Clone, Copy)]
@@ -681,6 +682,11 @@ impl Def {
 
     pub fn flies(self) -> bool {
         r32(self.0 + L::UnitDef::flags1) & DEF_FLYING != 0
+    }
+
+    /// Turns into a map feature the moment it is finished, and is no unit after (`isfeature`: dragon's teeth).
+    pub fn is_feature(self) -> bool {
+        r32(self.0 + L::UnitDef::flags1) & DEF_ISFEATURE != 0
     }
 
     /// Has a weapon that does damage. Every type has a first weapon, an empty one where it has none (`ARMED_BY_SLOT`

@@ -1,8 +1,8 @@
 //! Gun towers away from the front of the base: over the economy buildings that stand outside it, and then over the
 //! factories and the sides of the base that attacks come from. A part of the plan.
 //!
-//! The towers of the plan's own want (`Want::Tower`) all stand in front of the base, and most of what a raid kills
-//! stands somewhere else. What is guarded here is a post: the ground within `COVER` cells of one of the player's
+//! The towers of the plan's own want (`Want::Tower`) all stand on the side of the base towards the enemy (`wall`), and
+//! most of what a raid kills stands somewhere else. What is guarded here is a post: the ground within `COVER` cells of one of the player's
 //! buildings, which one tower there reaches. A post is rated by what stands on it (what it cost, and for an extractor
 //! what it will give), by how near the enemy it is and by how often something on it was lost, and it is given a tower
 //! when that comes to `POST_WORTH`: two extractors together do, or a lone one that was raided or that stands half way to
@@ -14,6 +14,10 @@
 use super::*;
 use crate::keep;
 use crate::sight;
+
+/// Where the plan's own towers go, the rebuilding of a lost one there, and dragon's teeth.
+#[path = "wall.rs"]
+pub mod wall;
 
 /// Whether gun towers and anti-air towers are chosen and counted apart. Without it a constructor asked for a gun tower
 /// builds the cheapest of either, which is the anti-air tower, and each anti-air tower, whoever asked for it, is one gun
@@ -45,7 +49,7 @@ const EXTRACTOR_SECONDS: f32 = knob!("POST_SECONDS", 120);
 /// Each raid on a post adds this many times its worth.
 const RAIDED: f32 = knob!("POST_RAIDED", 2);
 /// A building more than this many cells from the middle of the base is outside it: the towers in front of the base
-/// stand 14 cells out and reach 19.
+/// stand 14 cells out, or just beyond its buildings but no farther than this (`wall`), and reach 19.
 const BASE_OUT: i32 = knob!("BASE_OUT", 28) as i32;
 /// What stands within this many cells of the middle of a post is on it. The least tower reaches 18 cells, and stands
 /// a few to one side.
@@ -173,7 +177,8 @@ impl Memory {
         let mut stood = [NONE_STOOD; STOOD];
         let mut count = 0;
         for outside in [true, false] {
-            for unit in Player::of_slot(slot).units().filter(|u| !u.def().mobile() && (distance(u.cell(), home) > BASE_OUT) == outside) {
+            // Teeth are left out: a finished one is no unit, and each would count as a loss.
+            for unit in Player::of_slot(slot).units().filter(|u| !u.def().mobile() && !wall::is_tooth(u.def()) && (distance(u.cell(), home) > BASE_OUT) == outside) {
                 if count < STOOD {
                     let at = unit.cell();
                     stood[count] = Stood { number: unit.number() as u16, kind: unit.kind() as u16, at: (at.x as i16, at.y as i16) };
@@ -212,6 +217,13 @@ impl Memory {
         }
         raid.tick = now;
         raid.towers += tower as u16;
+        // Where a tower was lost is where one is built again. A side that is not known stays not known: `from` at `at`.
+        if tower && (wall::REBUILD_FRONT || wall::TEETH > 0) {
+            if raid.from.x == raid.at.x && raid.from.y == raid.at.y {
+                raid.from = at;
+            }
+            raid.at = at;
+        }
         raid.from = from.unwrap_or(raid.from);
         keep::RAIDS.set(first + i, raid);
     }
@@ -313,8 +325,13 @@ pub fn wanted(now: u32) -> bool {
     Memory::ON && crate::level::level().towers > 0 && now >= 30 * DEFENCE_AFTER
 }
 
-/// Orders the builder to build a gun tower at the post that needs one most of those it can go to.
+/// The work of `Want::Post`: a gun tower at a post, and with none to build a dragon's tooth (`wall::teeth`).
 pub fn build(builder: Unit, player: Player, memory: &mut super::Memory, world: &World, now: u32) -> bool {
+    build_tower(builder, player, memory, world, now) || wall::teeth(builder, player, memory, world, now)
+}
+
+/// Orders the builder to build a gun tower at the post that needs one most of those it can go to.
+fn build_tower(builder: Unit, player: Player, memory: &mut super::Memory, world: &World, now: u32) -> bool {
     let guns = builder.def().builds().filter(|&kind| is_gun(Def::of_kind(kind)));
     let rated = |kind: u32| rate(Def::of_kind(kind), kind, Want::Tower, player, world);
     let Some(kind) = guns.max_by(|&a, &b| rated(a).total_cmp(&rated(b))) else { return false };

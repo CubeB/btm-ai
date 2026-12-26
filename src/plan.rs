@@ -1039,7 +1039,8 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
         return guard::build(builder, player, memory, world, now);
     }
     let place = match want {
-        Want::Tower => Some(world.front),
+        // Guard: outside the base towards the enemy, or where a tower was lost.
+        Want::Tower => Some(memory.guard.tower_place(player, world, now)),
         Want::Factory => Some(world.home),
         _ => None,
     };
@@ -1073,7 +1074,8 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
                 }
                 site
             }
-            Want::Tower | Want::Post | Want::OtherTower => base_site(def, front, builder, player, memory, now),
+            Want::Tower => guard::wall::tower_site(def, place.unwrap_or(front), builder, player, memory, world, now),
+            Want::Post | Want::OtherTower => base_site(def, front, builder, player, memory, now),
             Want::Factory | Want::Storage => base_site(def, home, builder, player, memory, now),
             Want::Energy | Want::Maker => {
                 let afield = BUILD_AFIELD > 0 && out > BUILD_AFIELD;
