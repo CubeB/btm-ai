@@ -23,6 +23,8 @@ use crate::knob::knob;
 
 pub const GARRISON: u32 = knob!("GARRISON", 0) as u32;
 const GARRISON_SHARE: f32 = knob!("GARRISON_SHARE", 0.2);
+/// The guard is kept only while the army has this many units, the wave among them (0: always).
+const GARRISON_AFTER: u32 = knob!("GARRISON_AFTER", 0) as u32;
 pub const SHUT_RAIDED: bool = knob!("SHUT_RAIDED", 0) != 0.0;
 pub const WAVE_ODDS: f32 = knob!("WAVE_ODDS", 0);
 pub const GATHER: bool = knob!("GATHER", 0) != 0.0;
@@ -79,12 +81,13 @@ pub struct Base {
     /// The power of the player's towers there, and of its commander.
     pub towers: f32,
     pub commander: f32,
-    /// The power of the army, the wave among it.
+    /// The power of the army, the wave among it, and how many units it is.
     pub army: f32,
+    pub units: u32,
 }
 
 pub const NO_BASE: Base =
-    Base { attackers: 0, attack: 0.0, nearest: None, gathered: 0.0, guards: 0, guard: 0.0, towers: 0.0, commander: 0.0, army: 0.0 };
+    Base { attackers: 0, attack: 0.0, nearest: None, gathered: 0.0, guards: 0, guard: 0.0, towers: 0.0, commander: 0.0, army: 0.0, units: 0 };
 
 impl Base {
     fn defence(&self) -> f32 {
@@ -120,11 +123,10 @@ fn power_of(k: &sight::Known) -> f32 {
 /// Looks at the base of a player whose army are the units `army`.
 pub fn look(slot: u32, world: &World, memory: &Memory, army: impl Iterator<Item = Unit>) -> Base {
     let mut base = NO_BASE;
-    let mut count = 0;
     for unit in army {
         let p = power(unit);
         base.army += p;
-        count += 1;
+        base.units += 1;
         if !memory.in_wave(unit) && distance(unit.cell(), world.home) <= DEFEND {
             base.guards += 1;
             base.guard += p;
@@ -157,7 +159,7 @@ pub fn look(slot: u32, world: &World, memory: &Memory, army: impl Iterator<Item 
         }
     }
     // What radar alone shows moving is taken for a unit as strong as the army's are on average.
-    let one = base.army / count.max(1) as f32;
+    let one = base.army / base.units.max(1) as f32;
     for (place, _) in sight::blips(slot).filter(|&(_, moves)| moves) {
         let d = distance(Cell { x: place[0] >> 4, y: place[1] >> 4 }, world.home);
         if d <= out {
@@ -189,6 +191,9 @@ impl Guard {
 /// until there are enough. What the enemy has gathered near the base is not counted with the metal store `full`.
 pub fn guard<I: Iterator<Item = Unit>>(world: &World, memory: &Memory, base: &Base, full: bool, goes: impl Fn(Def) -> bool, army: impl Fn() -> I) -> Guard {
     let mut guard = NO_GUARD;
+    if base.units < GARRISON_AFTER {
+        return guard;
+    }
     let needed = (GARRISON_SHARE * base.army).max(if full { 0.0 } else { base.gathered });
     let mut strength = 0.0;
     while guard.count < GUARDS && ((guard.count as u32) < GARRISON || strength < needed) {
