@@ -5,7 +5,7 @@
 use crate::level::level;
 use crate::keep::FOES as TABLE;
 use crate::army::{self, World};
-use crate::game::{self, Def, Player, Unit};
+use crate::game::{self, Def, Player, Shot, Unit};
 use crate::sight;
 
 /// Fighting units choose their targets (`focus`).
@@ -36,6 +36,31 @@ const MARGIN: i32 = 32;
 /// enemy whose group, the enemies within `GROUP` world units of it, puts most fire on it.
 const DANGER: f32 = 300.0;
 const GROUP: i32 = 96;
+
+/// A D-gun shot is weighed (`Weighed`): what it costs the player and its allies, times the caution, against what it gains.
+const WEIGH: bool = crate::knob::knob!("DGUN_COST", 0) != 0.0;
+/// A factory counts this many times its metal, for what it would have made.
+const FACTORY_WORTH: f32 = crate::knob::knob!("DGUN_FACTORY", 3);
+/// The caution is a half when the enemies in sight would kill the commander in this many ticks (15 seconds), near 1 when
+/// they would take much longer, and near 0 when it is about to die.
+const CALM: f32 = crate::knob::knob!("DGUN_CALM", 450);
+/// What the commander's life is worth, in metal: a shot that takes a share of the fire off it gains that share of this, less
+/// the caution.
+const LIFE: f32 = crate::knob::knob!("DGUN_LIFE", 3000);
+/// An order to fire is withdrawn when the shot costs this many times what it gains, and one under way is kept unless
+/// another shot is better than it by as much: so that the commander does not go to and fro between two.
+const STEADY: f32 = 1.25;
+/// Where the shot leaves a commander, from its place: ahead, to its right and up, in world units (measured on both sides'
+/// commanders: 4 and 18 ahead, 12, and 16 and 18 up). It is aimed low on its target: at about this share of its height.
+const MUZZLE: [f32; 3] = [10.0, 12.0, 16.0];
+const AIM: f32 = 0.33;
+/// The commander stops this far inside its D-gun's reach when it walks up to an enemy.
+const SHORT: f32 = 16.0;
+/// The player's own units are taken to be this much nearer the shot than they are, in world units: they move, and the shot
+/// strays.
+const SLACK: f32 = 8.0;
+/// How many units one shot is counted to hit.
+const STRUCK: usize = 32;
 
 #[derive(Clone, Copy)]
 pub struct Foe {
@@ -203,9 +228,170 @@ fn focus(slot: u32, f: &Field) {
     }
 }
 
+/// What a D-gun shot does: the metal the player and its allies lose, the enemy metal it destroys, and the fire it takes away.
+struct Toll {
+    cost: f32,
+    metal: f32,
+    fire: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Struck {
+    unit: Unit,
+    harm: f32,
+    /// The step of the shot that did it harm last: a blast finds a unit on several cells.
+    step: u32,
+}
+
+/// The units a shot has hit so far.
+struct Hits {
+    list: [Option<Struck>; STRUCK],
+    count: usize,
+}
+
+impl Hits {
+    fn of(&self, unit: Unit) -> Option<usize> {
+        self.list[..self.count].iter().position(|s| s.is_some_and(|s| s.unit == unit))
+    }
+
+    fn killed(&self, unit: Unit) -> bool {
+        self.of(unit).and_then(|i| self.list[i]).is_some_and(|s| s.harm >= toughness(unit))
+    }
+}
+
+/// The damage that kills a unit, with the marks it may have (`roulette`).
+fn toughness(unit: Unit) -> f32 {
+    unit.health().max(1) as f32 * crate::roulette::marks_of(unit).1
+}
+
+/// Follows a D-gun shot of the commander at a unit, by the rules of btm's `specs/weapons.md`. It flies its whole range
+/// past the target, and does harm only where it goes off, which does not end it: on the cell of a unit of another player
+/// that is not above it, at a feature, and in each tick that it is under the ground or the sea. So it passes over the
+/// player's own units, and hits those that stand by such a place; and, as it is aimed low, those just behind the target.
+/// A target out of reach is taken to be fired at from where the commander comes into reach of it.
+fn follow(slot: u32, commander: Unit, target: Unit, shot: Shot) -> Toll {
+    let me = Player::of_slot(slot);
+    let friend = |u: Unit| u.owner() == slot || me.allied_with(u.owner());
+    let known = |u: &Unit| friend(*u) || sight::visible(*u);
+    let (mut from, to) = (commander.place(), target.place());
+    let (dx, dz) = (to[0] - from[0], to[2] - from[2]);
+    let length = army::sqrt(dx * dx + dz * dz).max(1.0);
+    let (ahead_x, ahead_z) = (dx / length, dz / length);
+    let walk = length - (shot.range - SHORT);
+    if walk > 0.0 {
+        from = [from[0] + ahead_x * walk, from[1], from[2] + ahead_z * walk];
+        from[1] = game::spot(from[0], from[2]).map_or(from[1], |s| s.low);
+    }
+    let [ahead, right, up] = MUZZLE;
+    let mut at = [from[0] + ahead_x * ahead - ahead_z * right, from[1] + up, from[2] + ahead_z * ahead + ahead_x * right];
+    let aim = [to[0], to[1] + (target.heights().1 - to[1]).max(0.0) * AIM, to[2]];
+    let way = [aim[0] - at[0], aim[1] - at[1], aim[2] - at[2]];
+    let pace = shot.speed / army::sqrt(way[0] * way[0] + way[1] * way[1] + way[2] * way[2]).max(1.0);
+    let sea = game::sea_level() as f32;
+    let cell = |v: f32| (v / 16.0) as i32;
+
+    let mut hits = Hits { list: [None; STRUCK], count: 0 };
+    let mut feature_at = [-1; 2];
+    for step in 1..=(shot.range / shot.speed.max(1.0)) as u32 {
+        for i in 0..3 {
+            at[i] += way[i] * pace;
+        }
+        let Some(spot) = game::spot(at[0], at[2]) else { break };
+        let stops = |u: &Unit| u.owner() != slot && known(u) && !hits.killed(*u);
+        let unit = spot.units[0].filter(stops).is_some_and(|u| at[1] < u.heights().1)
+            || spot.units[1].filter(stops).is_some_and(|u| at[1] >= u.heights().0 && at[1] <= u.heights().1);
+        let here = [cell(at[0]), cell(at[2])];
+        let feature = !unit && here != feature_at && spot.feature.is_some_and(|top| top > at[1]);
+        if feature {
+            feature_at = here;
+        }
+        if !unit && !feature && spot.low <= at[1] && at[1] >= sea {
+            continue;
+        }
+        // The blast: the units on the cells around, by how far their boxes are.
+        let around = cell(shot.radius + SLACK) + 1;
+        for k in 0..(2 * around + 1) * (2 * around + 1) {
+            let (x, z) = (here[0] + k % (2 * around + 1) - around, here[1] + k / (2 * around + 1) - around);
+            let Some(near) = game::spot(16.0 * x as f32, 16.0 * z as f32) else { continue };
+            for unit in near.units.into_iter().flatten().filter(|u| *u != commander && known(u)) {
+                let before = hits.of(unit);
+                if before.and_then(|i| hits.list[i]).is_some_and(|s| s.step == step) || before.is_none() && hits.count == STRUCK {
+                    continue;
+                }
+                let gap = (army::sqrt(unit.gap(at)) - if friend(unit) { SLACK } else { 0.0 }).max(0.0);
+                if gap >= shot.radius {
+                    continue;
+                }
+                let t = gap / shot.radius - 1.0;
+                let harm = shot.damage * ((1.0 - shot.edge) * t * t + shot.edge);
+                let i = before.unwrap_or(hits.count);
+                hits.count = hits.count.max(i + 1);
+                hits.list[i] = Some(Struck { unit, harm: harm + hits.list[i].map_or(0.0, |s| s.harm), step });
+            }
+        }
+    }
+
+    let mut toll = Toll { cost: 0.0, metal: 0.0, fire: 0.0 };
+    for Struck { unit, harm, .. } in hits.list.into_iter().flatten() {
+        let (def, dead) = (unit.def(), harm >= toughness(unit));
+        let share = if dead { 1.0 } else { harm / def.max_health().max(1) as f32 / crate::roulette::marks_of(unit).1 };
+        let metal = army::metal(def) * (1.0 - unit.build_left()) * share.min(1.0);
+        if friend(unit) {
+            toll.cost += metal * match () {
+                _ if def.is_commander() => COMMANDER_WORTH,
+                _ if def.is_builder() && !def.mobile() => FACTORY_WORTH,
+                _ => 1.0,
+            };
+        } else {
+            toll.metal += metal;
+            if dead && !unit.unfinished() {
+                toll.fire += firepower(unit);
+            }
+        }
+    }
+    toll
+}
+
+/// How the shots of a pass are weighed.
+struct Weighing {
+    slot: u32,
+    commander: Unit,
+    shot: Shot,
+    /// The fire of the armed enemies in sight, and the caution it leaves: 1 with none, towards 0 as the commander's end nears.
+    threat: f32,
+    caution: f32,
+}
+
+/// What a shot at a unit gains, in metal, and what it costs with the caution.
+#[derive(Clone, Copy)]
+struct Weighed {
+    gain: f32,
+    cost: f32,
+}
+
+impl Weighing {
+    fn new(slot: u32, commander: Unit, shot: Shot, threat: f32) -> Weighing {
+        // The ticks the commander has left, over those at which the caution is a half.
+        let left = commander.health() as f32 / threat.max(0.001) / CALM;
+        Weighing { slot, commander, shot, threat, caution: left * left / (left * left + 1.0) }
+    }
+
+    fn weigh(&self, target: Unit) -> Weighed {
+        let toll = follow(self.slot, self.commander, target, self.shot);
+        let relief = LIFE * (1.0 - self.caution) * (toll.fire / self.threat.max(0.001)).min(1.0);
+        Weighed { gain: toll.metal + relief, cost: toll.cost * self.caution }
+    }
+
+    fn tell(&self, target: Unit, what: &str, w: Weighed) {
+        game::tell_shot(self.commander, target, what, [w.gain, w.cost / self.caution.max(0.001), self.caution]);
+    }
+}
+
 /// The commander fires its D-gun when the enemies it sees would kill it within `DANGER`: at the enemy in its reach whose
 /// group puts most fire on it, never at the enemy commander, and never while the enemy commander is within the blast of
-/// either commander's death.
+/// either commander's death. With `WEIGH`, where that shot would hit the player's own or an ally's, the shot in reach that
+/// gains most for its cost is fired instead, if it gains more than it costs; and an order under way that has come to
+/// cost more than it gains is withdrawn.
 fn dgun(slot: u32, world: &World, f: &Field) {
     let me = Player::of_slot(slot);
     let Some(commander) = me.units().find(|u| u.def().is_commander() && !u.unfinished()) else { return };
@@ -225,34 +411,74 @@ fn dgun(slot: u32, world: &World, f: &Field) {
             return;
         }
     }
-    if me.energy() < energy {
-        return;
-    }
     let sight = def.sight().max(range);
     let threat: f32 = f.foes().filter(|foe| foe.armed && within(at, foe.pos, sight)).map(|foe| foe.firepower).sum();
-    let health = commander.health() as f32;
-    if level().dgun < 2 && threat * DANGER < health {
-        return;
-    }
-    // At will, only armed enemies are fired at; a few of them are walked up to, a wave is not.
-    let reach = range + if level().dgun >= 3 && !leashed && threat * HUNT_DANGER < health { HUNT } else { MARGIN };
-    let blast = f
-        .foes()
-        .filter(|foe| foe.commander)
-        .any(|foe| within(at, foe.pos, def.death_blast().max(foe.unit.def().death_blast()).max(range + GROUP)));
-    if blast {
-        return;
-    }
-    let mut best: Option<(f32, Unit)> = None;
-    for foe in f.foes().filter(|foe| !foe.commander && (level().dgun < 2 || foe.armed) && within(at, foe.pos, reach)) {
-        let group: f32 = f.foes().filter(|o| o.armed && within(o.pos, foe.pos, GROUP)).map(|o| o.firepower).sum();
-        if group > 0.0 && best.is_none_or(|(b, _)| group > b) {
-            best = Some((group, foe.unit));
+    let weighing = def.costly_shot().filter(|_| WEIGH).map(|shot| Weighing::new(slot, commander, shot, threat));
+    // The enemy it is to fire at now, unless that shot has become one not to be fired. It is weighed before anything else:
+    // an order that waits for energy fires once there is some.
+    let mut withdrawn = false;
+    let aimed = weighing.as_ref().and_then(|w| {
+        let target = commander.special_target()?;
+        let now = w.weigh(target);
+        withdrawn = now.cost > now.gain * STEADY;
+        if withdrawn {
+            w.tell(target, "withdrawn", now);
         }
-    }
-    let Some((_, target)) = best else { return };
-    if commander.order_target() != Some(target) {
-        game::order_special(commander, target);
+        Some(target).filter(|_| !withdrawn)
+    });
+    let chosen = (|| {
+        if me.energy() < energy {
+            return None;
+        }
+        let health = commander.health() as f32;
+        if level().dgun < 2 && threat * DANGER < health {
+            return None;
+        }
+        // At will, only armed enemies are fired at; a few of them are walked up to, a wave is not.
+        let reach = range + if level().dgun >= 3 && !leashed && threat * HUNT_DANGER < health { HUNT } else { MARGIN };
+        let blast = f
+            .foes()
+            .filter(|foe| foe.commander)
+            .any(|foe| within(at, foe.pos, def.death_blast().max(foe.unit.def().death_blast()).max(range + GROUP)));
+        if blast {
+            return None;
+        }
+        let mut best: Option<(f32, Unit)> = None;
+        let targets = |reach: i32| f.foes().filter(move |foe| !foe.commander && (level().dgun < 2 || foe.armed) && within(at, foe.pos, reach));
+        let fire_around = |foe: &Foe| -> f32 { f.foes().filter(|o| o.armed && within(o.pos, foe.pos, GROUP)).map(|o| o.firepower).sum() };
+        for foe in targets(reach) {
+            let group = fire_around(&foe);
+            if group > 0.0 && best.is_none_or(|(b, _)| group > b) {
+                best = Some((group, foe.unit));
+            }
+        }
+        let (_, first) = best?;
+        let Some(w) = &weighing else { return Some(first) };
+        let weighed = w.weigh(first);
+        if weighed.cost <= 0.0 {
+            return Some(first);
+        }
+        // That shot hits something of the player's: every other in reach is weighed against it. The commander does not walk
+        // to one farther off.
+        let score = |target: Unit, of: Weighed| (of.gain - of.cost) * if aimed == Some(target) { STEADY } else { 1.0 };
+        let mut pick = (score(first, weighed), first, weighed);
+        for foe in targets(range + MARGIN).filter(|foe| foe.unit != first && fire_around(foe) > 0.0) {
+            let of = w.weigh(foe.unit);
+            let s = score(foe.unit, of);
+            if s > pick.0 {
+                pick = (s, foe.unit, of);
+            }
+        }
+        let fires = pick.0 > 0.0;
+        w.tell(pick.1, if fires { "fires" } else { "holds" }, pick.2);
+        Some(pick.1).filter(|_| fires)
+    })();
+    match chosen {
+        Some(target) if commander.order_target() != Some(target) || withdrawn => {
+            game::order_special(commander, target);
+        }
+        None if withdrawn => game::order_halt(commander),
+        _ => {}
     }
 }
 

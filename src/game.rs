@@ -1342,3 +1342,119 @@ impl PassMap {
         Cell { x: r16(self.0 + L::PassMap::footprintX), y: r16(self.0 + L::PassMap::footprintZ) }
     }
 }
+
+/// The kinds of the order to fire the special weapon (`AttackSpecial`) and of what its run makes of it, an attack aimed
+/// with the weapon whose slot is in the order (`Attack_Chase`; `specs/orders.md`).
+const ORDER_SPECIAL: u32 = 9;
+const ORDER_CHASE: u32 = 6;
+/// The slot of a commander's D-gun.
+const SPECIAL_SLOT: u32 = 2;
+
+/// What one shot of a weapon does (`specs/weapons.md`): how far it flies in world units and how far in a tick, how far its
+/// blast reaches, and its damage at the middle of the blast and as a share of that at the edge.
+#[derive(Clone, Copy)]
+pub struct Shot {
+    pub range: f32,
+    pub speed: f32,
+    pub radius: f32,
+    pub damage: f32,
+    pub edge: f32,
+}
+
+/// What a shot meets at a place: the ground's height, the top of the feature there, and the units on the cell.
+pub struct Spot {
+    pub low: f32,
+    pub feature: Option<f32>,
+    pub units: [Option<Unit>; 2],
+}
+
+/// What is on the cell of a place in world units, if the place is on the map.
+pub fn spot(x: f32, z: f32) -> Option<Spot> {
+    let (at, size) = (Cell { x: (x / 16.0) as i32, y: (z / 16.0) as i32 }, map_size());
+    if x < 0.0 || z < 0.0 || at.x >= size.x || at.y >= size.y {
+        return None;
+    }
+    let cell = cell_at(at.x, at.y);
+    let low = r8(cell + L::Cell::low) as f32;
+    let (word, _) = feature_word(cell);
+    let feature = (word < 0xfffb && word < r32(game() + L::Game::featureCount))
+        .then(|| low + r8(address(r32(game() + L::Game::features)) + L::Feature::SIZE * word + L::Feature::height) as f32);
+    let unit = |at: u32| Some(ru16(cell + at)).filter(|&n| n != 0).and_then(Unit::at_number);
+    Some(Spot { low, feature, units: [unit(L::Cell::unit), unit(L::Cell::unit2)] })
+}
+
+/// A word of 16.16 in world units.
+fn fixed(at: u32) -> f32 {
+    r32(at) as i32 as f32 / 65536.0
+}
+
+impl Def {
+    /// The shot of the weapon that costs energy or metal (`costly_weapon`).
+    pub fn costly_shot(self) -> Option<Shot> {
+        (0..3).map(|slot| address(r32(self.0 + L::UnitDef::weapons + 4 * slot))).find(|&w| w != 0 && weapon_costs(w)).map(|w| Shot {
+            range: r32(w + L::WeaponDef::range) as f32,
+            speed: fixed(w + L::WeaponDef::speed),
+            radius: (ru16(w + L::WeaponDef::areaOfEffect) / 2) as f32,
+            damage: ru16(w + L::WeaponDef::damage) as f32,
+            edge: rf(w + L::WeaponDef::edgeDamage),
+        })
+    }
+}
+
+impl Unit {
+    /// The unit it is to fire its special weapon at, if that is its first order.
+    pub fn special_target(self) -> Option<Unit> {
+        let order = self.order()?;
+        // The slot is in the word that says what to build.
+        let special = order.kind() == ORDER_SPECIAL || order.kind() == ORDER_CHASE && order.build_kind() == SPECIAL_SLOT;
+        if special { order.target() } else { None }
+    }
+
+    /// Where the unit is in world units: x, height and z.
+    pub fn place(self) -> [f32; 3] {
+        [0, 4, 8].map(|at| fixed(self.0 + L::Unit::pos + at))
+    }
+
+    /// The highest and the lowest point of the unit's model where it stands.
+    pub fn heights(self) -> (f32, f32) {
+        let (def, y) = (self.def(), self.place()[1]);
+        (y + fixed(def.0 + L::UnitDef::modelMinY), y + fixed(def.0 + L::UnitDef::modelMaxY))
+    }
+
+    /// The square of how far a place is from the box of the unit's model, which is what a blast goes by.
+    pub fn gap(self, at: [f32; 3]) -> f32 {
+        let (def, pos) = (self.def(), self.place());
+        let mut sum = 0.0;
+        for (i, (low, high)) in [(L::UnitDef::modelMinX, L::UnitDef::modelMaxX), (L::UnitDef::modelMinY, L::UnitDef::modelMaxY), (L::UnitDef::modelMinZ, L::UnitDef::modelMaxZ)].into_iter().enumerate() {
+            let d = (pos[i] + fixed(def.0 + low) - at[i]).max(at[i] - pos[i] - fixed(def.0 + high)).max(0.0);
+            sum += d * d;
+        }
+        sum
+    }
+}
+
+/// Has a unit leave what it is doing: it is sent to where it stands, an order that ends at once.
+pub fn order_halt(unit: Unit) {
+    order_move(unit, unit.pos());
+}
+
+/// With the knob `ORDERS`, writes what a shot was weighed as (`fight.rs`): the gain, the cost and the caution in thousandths.
+#[cfg(feature = "log")]
+pub fn tell_shot(unit: Unit, target: Unit, what: &str, [gain, cost, caution]: [f32; 3]) {
+    if crate::knob::knob!("ORDERS", 0) != 0.0 {
+        let mut line = Line { text: [0; 256], len: 0 };
+        line.number("dgun tick", ticks() as i32);
+        line.number(" player", unit.owner() as i32);
+        line.number(" unit", unit.number() as i32);
+        line.number(" target", target.number() as i32);
+        line.number(" gain", gain as i32);
+        line.number(" cost", cost as i32);
+        line.number(" caution", (caution * 1000.0) as i32);
+        line.put(b" ");
+        line.put(what.as_bytes());
+        line.write();
+    }
+}
+
+#[cfg(not(feature = "log"))]
+pub fn tell_shot(_unit: Unit, _target: Unit, _what: &str, _weighed: [f32; 3]) {}

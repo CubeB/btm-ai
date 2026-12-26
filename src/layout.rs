@@ -4,6 +4,7 @@
 
 pub mod Cell {
     pub const unit: u32 = 0;
+    pub const unit2: u32 = 2;
     pub const high: u32 = 5;
     pub const low: u32 = 6;
     pub const metal: u32 = 7;
@@ -15,6 +16,7 @@ pub mod Cell {
 }
 
 pub mod Feature {
+    pub const height: u32 = 250;
     pub const flags16: u32 = 254;
     pub const SIZE: u32 = 256;
 }
@@ -124,7 +126,12 @@ pub mod UnitDef {
     pub const yardmap: u32 = 334;
     pub const count: u32 = 338;
     pub const ids: u32 = 342;
+    pub const modelMinX: u32 = 350;
+    pub const modelMinY: u32 = 354;
+    pub const modelMinZ: u32 = 358;
+    pub const modelMaxX: u32 = 362;
     pub const modelMaxY: u32 = 366;
+    pub const modelMaxZ: u32 = 370;
     pub const energyCost: u32 = 390;
     pub const metalCost: u32 = 394;
     pub const maxvelocity: u32 = 402;
@@ -154,10 +161,12 @@ pub mod UnitDef {
 }
 
 pub mod WeaponDef {
+    pub const speed: u32 = 104;
     pub const energyPerShot: u32 = 192;
     pub const metalPerShot: u32 = 196;
     pub const damage: u32 = 212;
     pub const areaOfEffect: u32 = 214;
+    pub const edgeDamage: u32 = 216;
     pub const range: u32 = 220;
     pub const reloadTime: u32 = 228;
     pub const burst: u32 = 234;
