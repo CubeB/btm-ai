@@ -1,7 +1,7 @@
 {
   "format": 1,
   "name": "AI Plus",
-  "version": "1.1",
+  "version": "1.2",
   "description": "A stronger computer player for skirmish and multiplayer. It plays for every computer player of the match in place of the game's own: it raids, bombs, builds defences and ships, and attacks in waves.",
   "readme": "README.md",
   "requires": {"hooks": 1, "layout": 1},
