@@ -5,7 +5,8 @@
 //! stands somewhere else. What is guarded here is a post: the ground within `COVER` cells of one of the player's
 //! buildings, which one tower there reaches. A post is rated by what stands on it (what it cost, and for an extractor
 //! what it will give), by how near the enemy it is and by how often something on it was lost, and it is given a tower
-//! when that comes to `POST_WORTH`: a lone extractor does not, three together or one that was raided do.
+//! when that comes to `POST_WORTH`: two extractors together do, or a lone one that was raided or that stands half way to
+//! the enemy, and no other lone one. Nearly all of them are lone: the deposits lie farther apart than a tower reaches.
 //!
 //! What was lost, and from which side, the player knows of itself; the enemies near a post are those it knows of
 //! (`sight::enemy`), so with `Level::fog` a post is guarded by what the player has seen.
@@ -20,10 +21,11 @@ use crate::sight;
 pub const KINDS_APART: bool = knob!("TOWER_KINDS", 1) != 0.0;
 /// Whether the economy buildings outside the base are guarded.
 const OUTPOSTS: bool = knob!("OUTPOSTS", 1) != 0.0;
-/// Whether the factories and the places in the base where something was lost are guarded, once no outpost wants a tower;
-/// and the most gun towers the base then has.
+/// Whether the factories and the places in the base where something was lost are guarded; the most gun towers the base
+/// then has, and how many more than the outposts have.
 const BASE_POSTS: bool = knob!("BASE_POSTS", 1) != 0.0;
 const BASE_MOST: u32 = knob!("BASE_POSTS_MOST", 8) as u32;
+const BASE_LEAD: u32 = knob!("BASE_POSTS_LEAD", 1) as u32;
 /// The share of the metal made that goes to these towers (0: they are built as soon as they are wanted), counted from
 /// `DEFENCE_AFTER` seconds on. For three minutes after something was lost it is twice as much, and there is no
 /// limit while the metal store is well filled.
@@ -82,8 +84,8 @@ pub struct Raid {
 
 const NONE_STOOD: Stood = Stood { number: 0, kind: 0, at: (0, 0) };
 const NO_RAID: Raid = Raid { at: NOWHERE, from: NOWHERE, tick: 0, times: 0, towers: 0 };
-/// The buildings of a player that are looked at again (`keep::STOOD`), and the places kept (`keep::RAIDS`). Neither table has a place
-/// without the rules that go by it: the store has little room left.
+/// The buildings of a player that are looked at again (`keep::STOOD`), and the places kept (`keep::RAIDS`). Neither
+/// table has a place without the rules that go by it: the store has little room left.
 pub const STOOD: usize = if Memory::ON { 64 } else { 0 };
 pub const RAIDS: usize = if Memory::ON { 8 } else { 0 };
 /// Losses within this many ticks of one another at one place are one raid.
@@ -230,12 +232,13 @@ impl Memory {
     }
 
     /// The place a builder is to build a gun tower at: the middle of the post, and the place to look for a site around.
-    /// The outposts come first, and the base once no outpost this builder could go to wants a tower.
+    /// The outposts come first, and the base when no outpost this builder could go to wants a tower, and while it has
+    /// no more than `BASE_LEAD` towers beyond those of the outposts: the builders at home would else use the metal up.
     fn post(&self, builder: Unit, player: Player, world: &World, now: u32) -> Option<(Cell, Cell)> {
         let outside = OUTPOSTS.then(|| self.best(builder, player, world, true, now)).flatten();
         outside.or_else(|| {
-            let guns = player.units().filter(|u| is_gun(u.def()) && distance(u.cell(), world.home) <= BASE_OUT).count() as u32;
-            (BASE_POSTS && guns < BASE_MOST).then(|| self.best(builder, player, world, false, now)).flatten()
+            let guns = |outside: bool| player.units().filter(|u| is_gun(u.def()) && (distance(u.cell(), world.home) > BASE_OUT) == outside).count() as u32;
+            (BASE_POSTS && guns(false) < BASE_MOST.min(if OUTPOSTS { guns(true) + BASE_LEAD } else { BASE_MOST })).then(|| self.best(builder, player, world, false, now)).flatten()
         })
     }
 

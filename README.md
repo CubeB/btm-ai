@@ -176,6 +176,13 @@ level `Hard`, and the other levels where those do not set them.
     python audit.py results/NAME/logs/*.log              # a player's account; --orders lists every order
     python audit.py --sum results/NAME/logs/*.log        # a row a player and one for all
 
+`tally.py` says what the towers did: how many of each kind were built by the base and outside it, what was lost outside the base,
+what the towers killed, the army over time and how much of the time the builders were moving. It reads the lines of `tally/`, a
+mod for these runs like the referee:
+
+    python arena.py run NAME --also tally
+    python tally.py NAME [NAME ...]                      # a match on average, the build and its opponent; --towers lists each gun tower
+
 `units.py` rates each unit type (see "What the units are worth"), from the types that the referee prints with its setting `defs`.
 
 ## From here on: how it came to play as it does
