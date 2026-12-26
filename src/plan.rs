@@ -36,6 +36,11 @@ mod vent;
 #[path = "power.rs"]
 pub mod power;
 
+/// Danger: what the commander keeps away from for the enemies the player knows of. A part of the plan; every place that
+/// asks it is marked "Danger".
+#[path = "danger.rs"]
+pub mod danger;
+
 /// What a builder may be asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Want {
@@ -765,13 +770,15 @@ pub struct Looked {
     pub listed: usize,
     pub buildable: u32,
     pub nearest: i32,
+    /// Danger: a place was passed over for the enemies that reach it.
+    pub unsafe_seen: bool,
 }
 
 /// A site for an extractor: of the nearest deposits that it can be built on, the one with the most metal for its distance.
 /// The commander looks far only when `far` says so.
 fn extractor_site(def: Def, builder: Unit, far: bool, memory: Option<&Memory>, now: u32) -> (Option<Cell>, Looked) {
     let tiers = if builder.def().is_commander() && !far { 1 } else { EXTRACTOR_REACH.len() };
-    let mut last = (None, Looked { listed: 0, buildable: 0, nearest: i32::MAX });
+    let mut last = (None, Looked { listed: 0, buildable: 0, nearest: i32::MAX, unsafe_seen: false });
     for &reach in &EXTRACTOR_REACH[..tiers] {
         last = extractor_site_within(def, builder, reach, false, memory, now);
         if last.0.is_some() {
@@ -786,7 +793,9 @@ fn extractor_site(def: Def, builder: Unit, far: bool, memory: Option<&Memory>, n
 /// can be built on it: the list holds the nearest places only, and the account asks whether there is a site at all.
 fn extractor_site_within(def: Def, builder: Unit, reach: i32, open: bool, memory: Option<&Memory>, now: u32) -> (Option<Cell>, Looked) {
     let from = builder.cell();
-    let mut looked = Looked { listed: 0, buildable: 0, nearest: i32::MAX };
+    let mut looked = Looked { listed: 0, buildable: 0, nearest: i32::MAX, unsafe_seen: false };
+    // Danger: the commander is sent to no deposit that enemies reach. Such a place takes none of the list's room.
+    let threats = danger::Threats::sites(builder, from, reach, memory.and_then(|m| m.anchor));
     let foot = def.footprint();
     let size = game::map_size();
     // The nearest cells with metal, thinned so that one patch does not fill the list.
@@ -830,6 +839,10 @@ fn extractor_site_within(def: Def, builder: Unit, reach: i32, open: bool, memory
                 continue;
             }
             if open && def.site_metal(at).is_none_or(|metal| metal == 0) {
+                continue;
+            }
+            if threats.bars(Cell { x, y }) {
+                looked.unsafe_seen = true;
                 continue;
             }
             // Insert in order of distance.
@@ -994,6 +1007,8 @@ fn base_site_on(def: Def, around: Cell, builder: Unit, player: Player, memory: &
     let map = game::map_size();
     let pitch = PITCH;
     let mut tests = 0;
+    // Danger: nor is it sent to a building site that enemies reach.
+    let threats = danger::Threats::sites(builder, around, BASE_RINGS * PITCH, memory.anchor);
     // The best site so far that is not all it should be: by the cells of its apron that are blocked, then the metal under it.
     let mut second: Option<(u32, Cell)> = None;
     for ring in 1..=BASE_RINGS {
@@ -1008,6 +1023,9 @@ fn base_site_on(def: Def, around: Cell, builder: Unit, player: Player, memory: &
                     continue;
                 }
                 if crowded(at, def, player, memory, now) || memory.barred(Cell { x: at.x + foot.x / 2, y: at.y + foot.y / 2 }, builder.kind()) {
+                    continue;
+                }
+                if threats.bars(Cell { x: at.x + foot.x / 2, y: at.y + foot.y / 2 }) {
                     continue;
                 }
                 if tests == SITE_TESTS {
@@ -1077,6 +1095,8 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
         || (want == Want::Energy && left_to_nearer(builder, world.home, player, crate::energy::NEARER))
         || (want == Want::Storage && out > crate::energy::AT_BASE);
     let tries = if passed { 0 } else { CHOICES };
+    // Danger: a deposit passed over for enemies is no sign that the start has none.
+    let mut unsafe_seen = false;
     for skip in 0..tries {
         let Some(kind) = choose(builder, want, skip, world) else { break };
         let def = Def::of_kind(kind);
@@ -1085,6 +1105,7 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
         let site = match want {
             Want::Extractor => {
                 let (site, looked) = extractor_site(def, builder, far, Some(memory), now);
+                unsafe_seen |= looked.unsafe_seen;
                 if audit::ON {
                     // With no site: whether the kept sites are why, and whether there is one anywhere on the map.
                     let whole = game::map_size().x.max(game::map_size().y);
@@ -1124,9 +1145,9 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
         audit::failed(want);
     }
     // A search for an extractor's site that found none: with too few extractors, the start has no deposit (`barren`).
-    memory.dry |= want == Want::Extractor;
+    memory.dry |= want == Want::Extractor && !unsafe_seen;
     // Second tier: a constructor with no deposit left in its reach is one of the signs that the first tier is built.
-    if tier::ON && want == Want::Extractor {
+    if tier::ON && want == Want::Extractor && !unsafe_seen {
         tier::no_deposit(builder, memory, now);
     }
     false
@@ -1347,6 +1368,9 @@ fn recall_commander(commander: Unit, memory: &mut Memory, world: &World, now: u3
         HOME_NEAR
     } else if near(world.intruder) {
         HOME_RAIDED
+    } else if danger::here(commander, world.home) {
+        // Danger: units and towers that would soon kill it where it stands, wherever that is.
+        HOME_NEAR
     } else {
         return false;
     };
@@ -1385,7 +1409,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     game::mark(3, (c.extractors + 100 * c.energy + 10000 * c.factories) as i32);
     // Power: metal makers and other heavy users off or on.
     power::run(player, &mut memory.power, now);
-    let recalled = c.commander.filter(|&commander| recall_commander(commander, memory, world, now));
+    let recalled = c.commander.filter(|&commander| recall_commander(commander, memory, world, now) || danger::stop(commander, world.home));
     if audit::ON {
         let counts = [c.extractors, c.energy, c.factories, c.unfinished.count as u32, c.idle_builders.count as u32, c.makers.count as u32, c.towers];
         let wanted = wants(player, &c, memory, now).map(|w| w.map_or(0, audit::class_of));
@@ -1412,7 +1436,9 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             if !busy {
                 // Nothing to build: the nearest building that is not finished is helped along. (Second tier: but not
                 // the one that is waiting for its share of the metal.)
-                let near = |u: &Unit| (HELP_REACH == 0 || distance(u.cell(), builder.cell()) <= HELP_REACH) && !memory.barred(u.cell(), builder.kind()) && !tier::left_alone(*u, player);
+                // Danger: the commander helps at no building that enemies reach.
+                let threats = danger::Threats::sites(builder, builder.cell(), if HELP_REACH == 0 { 1024 } else { HELP_REACH }, memory.anchor);
+                let near = |u: &Unit| (HELP_REACH == 0 || distance(u.cell(), builder.cell()) <= HELP_REACH) && !memory.barred(u.cell(), builder.kind()) && !tier::left_alone(*u, player) && !threats.bars(u.cell());
                 let nearest = c.unfinished.iter().filter(near).min_by_key(|u| distance(u.cell(), builder.cell()));
                 if let Some(unfinished) = nearest {
                     if game::order_help(builder, unfinished) {
