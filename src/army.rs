@@ -16,6 +16,9 @@ use crate::level::{fog, level};
 use crate::game::{self, Cell, Def, Player, Unit};
 use crate::{sight, terrain};
 
+#[path = "wave.rs"]
+mod wave;
+
 /// The size of the army that leaves as a wave.
 const WAVE_SIZE: u32 = crate::knob::knob!("WAVE_SIZE", 6) as u32;
 /// After this long gathering a smaller army leaves too, in ticks (2 minutes), if it has at least `WAVE_LEAST`.
@@ -106,6 +109,19 @@ pub struct Memory {
     peak: u32,
     /// The last wave came home: the next leaves when enough units stand at the rally point, not when enough live.
     regroup: bool,
+    /// The wave's own target, by its place in the unit table and its type (`wave::WAVE_ODDS`).
+    goal: u32,
+    goal_kind: u32,
+    /// Where the wave gathers and the most units it has had while it does, and the most strength it has gone in with
+    /// (`wave::GATHER`).
+    place: Option<Cell>,
+    gathering: u32,
+    went: f32,
+    /// The wave was called back to defend the base, and when the base was last under attack (`wave::RECALL`).
+    recalled: bool,
+    clear_at: u32,
+    /// The guard is outnumbered and stands by its towers (`wave::HOLD_LINE`).
+    holding: bool,
 }
 
 pub const NO_MEMORY: Memory = Memory {
@@ -127,6 +143,14 @@ pub const NO_MEMORY: Memory = Memory {
     left_at: 0,
     peak: 0,
     regroup: false,
+    goal: 0,
+    goal_kind: 0,
+    place: None,
+    gathering: 0,
+    went: 0.0,
+    recalled: false,
+    clear_at: 0,
+    holding: false,
 };
 
 impl Memory {
@@ -322,6 +346,7 @@ pub const KEPT: usize = 2;
 pub fn begin() {
     // SAFETY: the module runs on one thread.
     unsafe { SEABORNE = false }
+    wave::begin();
 }
 
 pub fn kept() -> crate::keep::Kept {
@@ -595,9 +620,43 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     let goes = |def: Def| if world.split { terrain::crosses(def) } else { !def.flies() };
     // Air arm: bombers and anti-air units are not the army's to order (`air::keeps`), nor are the raiders (`raid::holds`).
     let army = || me.units().filter(|u| is_fighter(u.def()) && !u.unfinished() && !crate::air::keeps(u.def(), world) && !crate::raid::holds(slot, *u));
+    if wave::WAVE_FORGET {
+        memory.forget_dead(slot);
+    }
+    // How the base stands, what stays to guard it, and the units that leave with no wave: the guard, and (`HOMEWARD`)
+    // those that are still on their way home from the last one.
+    let base = if wave::LOOKS { wave::look(slot, world, memory, army()) } else { wave::NO_BASE };
+    let full = wave::LOOKS && wave::full(me);
+    let guard = if wave::GARRISON > 0 { wave::guard(world, memory, &base, full, goes, army) } else { wave::NO_GUARD };
+    let stays = |unit: Unit| guard.has(unit) || (HOMEWARD && distance(unit.cell(), world.home) > DEFEND);
+    // The wave has a target of its own, and another when that is gone; with none that it is strong enough for it comes
+    // home (`aimless`), but with the metal store full it goes on all the same.
+    let mut aimless = false;
+    if wave::WAVE_ODDS > 0.0 && memory.attacking && !memory.striking && memory.goal(slot).is_none() {
+        let strength = army().filter(|u| memory.in_wave(*u)).map(power).sum();
+        let goal = wave::choose(slot, world, strength);
+        aimless = goal.is_none() && !full;
+        memory.set_goal(goal.or(Some(target)));
+        memory.went = strength;
+        // One far from where the wave is, is gathered for anew.
+        let next = goal.map_or(cell(target), cell);
+        if army().filter(|u| memory.in_wave(*u)).all(|u| distance(u.cell(), next) > AFRESH) {
+            memory.staged = false;
+            memory.place = None;
+        }
+    }
+    let nearest_target = target;
+    let target = if wave::WAVE_ODDS > 0.0 && memory.attacking { memory.goal(slot).unwrap_or(target) } else { target };
     // What the army has to send: all of it, the wave, and the units at the rally point that are not of the wave.
     let (mut all, mut wave, mut waiting) = (0, 0, 0);
+    let mut fresh = 0.0;
     for unit in army().filter(|u| goes(u.def())) {
+        if !memory.in_wave(unit) {
+            if wave::LOOKS && stays(unit) {
+                continue;
+            }
+            fresh += if wave::WAVE_ODDS > 0.0 { power(unit) } else { 0.0 };
+        }
         all += 1;
         if memory.in_wave(unit) {
             wave += 1;
@@ -629,28 +688,62 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     // times as strong as all the enemy has; a wave that is out comes home when it is below `HOLD_BACK` times.
     let holding = HOLD > 0.0 && world.mine < if memory.attacking { HOLD_BACK } else { HOLD } * world.theirs;
     let losing = (RETREAT_ON && world.chance < LOSING) || holding;
+    // Called back to defend the base, and failing at its target: `wave`.
+    let called_back = memory.attacking && memory.called_back(slot, world, &base, || army().filter(|u| memory.in_wave(*u)));
+    let failing = wave::GATHER
+        && memory.attacking
+        && memory.failing(slot, army().filter(|u| memory.in_wave(*u)).map(power).sum(), cell(target));
+    // Nothing leaves while the base is under attack, or for a while after a wave was called back to it.
+    let shut = memory.kept_back(&base, now) || (wave::SHUT_RAIDED && base.attacked());
     let mut joining = false;
     let mut home: Option<Memory> = None;
     let mut ended = false;
     if memory.attacking {
         memory.peak = memory.peak.max(wave);
         let worn = WORN_ON && now.wrapping_sub(memory.left_at) >= WORN_OUT && (wave as f32) <= WORN * memory.peak as f32;
-        let called = (worn || losing || (SPENT_HOME && wave < WAVE_SPENT)) && !memory.striking;
+        let called = (worn || losing || failing || aimless || (SPENT_HOME && wave < WAVE_SPENT)) && !memory.striking || called_back;
         if wave < WAVE_SPENT || called {
             ended = true;
             if called {
                 home = Some(*memory);
             }
-            *memory = Memory { since: now, stuck: memory.stuck, gave_up_at: memory.gave_up_at, regroup: called, ..NO_MEMORY };
+            *memory = Memory { since: now, stuck: memory.stuck, gave_up_at: memory.gave_up_at, regroup: called && !HOMEWARD, holding: memory.holding, ..NO_MEMORY };
+            if called_back {
+                memory.recalled = true;
+                memory.clear_at = now;
+            }
+            let why = if called_back { wave::CALLED_BACK } else if failing { wave::FAILING } else if aimless { wave::AIMLESS } else { 0 };
+            wave::event(why, 0);
         } else {
             // By count (`JOIN_ANY`): the units at home that fight an intruder never stand at the rally point.
             joining = if JOIN_ANY { all - wave >= BATCH } else { waiting >= BATCH };
+            // With real waves (`wave::WAVE_ODDS`) they follow only as a wave of their own, as strong as the first had to be.
+            if wave::WAVE_ODDS > 0.0 {
+                let odds = fresh >= wave::WAVE_ODDS * wave::guarded(slot, cell(target));
+                joining = !memory.striking && (odds || full) && (all - wave >= WAVE_SIZE || (all - wave >= WAVE_LEAST && now.wrapping_sub(memory.since) >= PATIENCE));
+                if joining {
+                    memory.since = now;
+                }
+            }
+            joining &= !shut;
         }
     }
     // After a wave came home, the next leaves with the units that stand at the rally point (the ones that came home
     // among them), not with all that live: those still on their way would be sent out again before they arrived.
     let ready = if memory.regroup { waiting } else { all };
-    if !memory.attacking && !ended && !losing && (ready >= WAVE_SIZE || (ready >= WAVE_LEAST && now.wrapping_sub(memory.since) >= PATIENCE)) {
+    let mut leaves = !memory.attacking && !ended && !losing && !shut && (ready >= WAVE_SIZE || (ready >= WAVE_LEAST && now.wrapping_sub(memory.since) >= PATIENCE));
+    // A wave leaves for what it is strong enough for, or whatever the odds when the metal store is full.
+    if wave::WAVE_ODDS > 0.0 && leaves {
+        let goal = wave::choose(slot, world, fresh);
+        wave::event(if goal.is_none() && full { wave::ANYWAY } else { 0 }, 0);
+        leaves = goal.is_some() || full;
+        memory.set_goal(goal.or(Some(nearest_target)));
+    }
+    if leaves {
+        wave::event(wave::LEFT, 0);
+        if wave::WAVE_ODDS > 0.0 {
+            memory.since = now;
+        }
         memory.attacking = true;
         memory.regroup = false;
         memory.fought = me.fought();
@@ -709,6 +802,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
         memory.gave_up_at = Some(now);
     }
     memory.striking = (memory.striking || begins) && !gives_up && world.commander.is_some();
+    let target = if wave::WAVE_ODDS > 0.0 && memory.attacking { memory.goal(slot).unwrap_or(target) } else { target };
     let building = target;
     let target = world.commander.filter(|_| memory.striking).unwrap_or(target);
     let striking = memory.striking;
@@ -717,7 +811,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     let mut turns = begins || gives_up;
     // A wave gathers short of its target before it attacks, so that it arrives together and not strung out by its
     // units' speeds. It attacks when most of it is there, or after a while.
-    let stage = stage_point(world.home, cell(target));
+    let stage = if wave::GATHER { memory.place } else { stage_point(world.home, cell(target)) };
     if memory.striking && !STRIKE_STAGE {
         memory.staged = true;
     }
@@ -731,6 +825,23 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             turns = true;
         }
     }
+    // The same where the wave's first unit finds itself near the target, wherever its way led (`wave::GATHER`).
+    if wave::GATHER && memory.attacking {
+        if !memory.staged {
+            turns |= memory.gather(slot, world.home, cell(target), now, army);
+            staging = !memory.staged;
+            if memory.staged {
+                memory.went = strength_all;
+                wave::event(wave::WENT_IN, 0);
+                // What guards the target has grown: the next pass finds another target, or the wave comes home.
+                if wave::WAVE_ODDS > 0.0 && !full && strength_all < wave::guarded(slot, cell(target)) {
+                    memory.set_goal(None);
+                }
+            }
+        }
+        memory.went = if gives_up { strength_all } else { memory.went.max(strength_all) };
+    }
+    let stage = if wave::GATHER { memory.place } else { stage };
     // A strike's clock does not run while it gathers.
     if staging && memory.striking {
         memory.low_at = now;
@@ -754,8 +865,22 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     game::mark(4, all as i32);
     game::mark(5, wave as i32);
     game::mark(6, memory.attacking as i32 + 10 * world.split as i32);
+    // An outnumbered guard stands by its towers (`wave::HOLD_LINE`), and is ordered there at once when it becomes so.
+    let attacker = base.nearest;
+    let holds = wave::HOLD_LINE && base.outnumbered(memory.holding) && attacker.is_some();
+    let turns_back = holds && !memory.holding;
+    memory.holding = holds;
+    let line = attacker.filter(|_| holds).map(|a| wave::line(slot, world.home, cell(a)));
     for unit in army() {
         let goes = goes(unit.def());
+        // A wave called back to defend the base goes for what attacks it.
+        if called_back && home.is_some_and(|m| m.in_wave(unit)) {
+            match attacker {
+                Some(attacker) => strike(unit, attacker),
+                None => game::order_move(unit, world_pos(rally)),
+            }
+            continue;
+        }
         // A wave called home goes to the rally point, but for its units that are already near the base.
         if home.is_some_and(|m| m.in_wave(unit)) {
             if distance(unit.cell(), world.home) > DEFEND {
@@ -763,7 +888,8 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             }
             continue;
         }
-        if goes && joining && !memory.in_wave(unit) {
+        if goes && joining && !memory.in_wave(unit) && !(wave::LOOKS && stays(unit)) {
+            wave::event(0, 1);
             memory.join(unit);
             send(unit);
             continue;
@@ -771,6 +897,12 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
         // A unit with an order it was given is left to it: an order is given once, but for a wave that turns.
         if turns && goes && memory.in_wave(unit) {
             send(unit);
+            continue;
+        }
+        if let Some(line) = line.filter(|_| !(goes && memory.in_wave(unit)) && distance(unit.cell(), world.home) <= DEFEND) {
+            if turns_back || unit.free() {
+                wave::hold(slot, unit, line, attacker);
+            }
             continue;
         }
         if !unit.free() {
@@ -785,6 +917,11 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
         }
     }
 }
+
+/// With one of these a wave that ends may be far from the base, and its units leave again only once they are home.
+const HOMEWARD: bool = wave::WAVE_ODDS > 0.0 || wave::GATHER || wave::RECALL;
+/// A wave gathers anew for a target this many cells from all of it.
+const AFRESH: i32 = 48;
 
 /// Whether the army's account is put in the debug words, over every other part's (`trace`).
 const TRACE: bool = crate::knob::knob!("ARMY_TRACE", 0) != 0.0;
@@ -807,10 +944,13 @@ const TRACE: bool = crate::knob::knob!("ARMY_TRACE", 0) != 0.0;
 /// - 13: the enemy commander's cell (-1: none), 14: the base's cell;
 /// - 15: what the player has killed and lost together.
 pub fn trace(slot: u32, memory: &Memory, world: &World) {
+    let me = Player::of_slot(slot);
+    wave::trace(slot, memory, world, || {
+        me.units().filter(|u| is_fighter(u.def()) && !u.unfinished() && !crate::air::keeps(u.def(), world) && !crate::raid::holds(slot, *u))
+    });
     if !TRACE {
         return;
     }
-    let me = Player::of_slot(slot);
     let at = |c: Cell| c.x * 4096 + c.y;
     let target = world.target;
     let far = |u: Unit| target.map_or(-1, |t| distance(u.cell(), sight::cell(slot, t)));
