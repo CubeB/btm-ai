@@ -146,7 +146,8 @@ pub fn look(slot: u32, now: u32) {
                 (mean, false) if !unit.idle() => work += mean,
                 _ => {}
             }
-        } else if !def.mobile() && !def.makes_metal() {
+        // Power: what is switched off when energy is short is no need.
+        } else if !def.mobile() && !def.makes_metal() && !plan::power::runs_on_spare(def) {
             steady += def.energy_use();
         } else if plan::is_constructor(def) {
             // A builder draws most at an extractor, the cheapest thing it builds and the one it builds most.

@@ -31,6 +31,11 @@ pub mod guard;
 #[path = "vent.rs"]
 mod vent;
 
+/// Power: the metal makers and the other buildings that take much energy, switched off when energy is short or metal
+/// plentiful. A part of the plan; every place that asks it is marked "Power".
+#[path = "power.rs"]
+pub mod power;
+
 /// What a builder may be asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Want {
@@ -131,9 +136,8 @@ pub struct Memory {
     turn: u32,
     sites: [Site; SITES],
     next_site: usize,
-    /// Whether the metal makers were last told to be on, and when they were last told.
-    makers_on: bool,
-    makers_told: u32,
+    /// Power: what it keeps.
+    power: power::Memory,
     /// When the commander was last sent home, or away from the enemy commander, and whether it is keeping away (`FLEE`).
     recalled: u32,
     fled: bool,
@@ -158,8 +162,7 @@ pub const NO_MEMORY: Memory = Memory {
     turn: 0,
     sites: [NO_SITE; SITES],
     next_site: 0,
-    makers_on: true,
-    makers_told: 0,
+    power: power::NO_MEMORY,
     recalled: 0,
     fled: false,
     walkers: [NO_WALKER; WALKERS],
@@ -517,8 +520,9 @@ fn wants(player: Player, c: &Census, memory: &Memory, now: u32) -> [Option<Want>
     let towers = c.towers + memory.pending(Want::Tower, now);
     let makers = c.makers.count as u32 + memory.pending(Want::Maker, now);
     // What the metal makers take is not a need: they run on energy that is to spare, and go off when it is not.
-    let makers_take: f32 = if memory.makers_on { c.makers.iter().map(|m| m.def().energy_use()).sum() } else { 0.0 };
-    let (income, usage) = (player.energy_income(), (player.energy_usage() - makers_take).max(0.0));
+    // Power: and so do the other buildings that take much.
+    let spare_take = if memory.power.on() { power::draw(player) } else { 0.0 };
+    let (income, usage) = (player.energy_income(), (player.energy_usage() - spare_take).max(0.0));
     let energy_short = income < usage;
     let energy_stalled = energy_short && player.energy() < 0.1 * player.energy_capacity();
     let energy_full = player.energy() >= 0.8 * player.energy_capacity();
@@ -1356,33 +1360,6 @@ fn recall_commander(commander: Unit, memory: &mut Memory, world: &World, now: u3
     true
 }
 
-/// The metal makers go off below this share of the energy store and on above the other; between them they stay as they are.
-const MAKERS_OFF: f32 = 0.25;
-const MAKERS_ON: f32 = 0.7;
-/// The makers are told again this often, for those built since: 10 seconds.
-const MAKERS_TELL: u32 = 300;
-
-fn run_makers(player: Player, c: &Census, memory: &mut Memory, now: u32) {
-    if c.makers.count == 0 {
-        return;
-    }
-    let share = player.energy() / player.energy_capacity().max(1.0);
-    let on = if share < MAKERS_OFF || player.energy() < 2.0 * ENERGY_RESERVE {
-        false
-    } else if share > MAKERS_ON {
-        true
-    } else {
-        memory.makers_on
-    };
-    if on != memory.makers_on || now.wrapping_sub(memory.makers_told) >= MAKERS_TELL {
-        memory.makers_on = on;
-        memory.makers_told = now;
-        for maker in c.makers.iter() {
-            game::switch(maker, on);
-        }
-    }
-}
-
 /// One pass of the plan for a player.
 pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     let player = Player::of_slot(slot);
@@ -1406,7 +1383,8 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     game::mark(1, c.idle_builders.count as i32);
     game::mark(2, (c.makers.count as u32 + 100 * c.towers) as i32);
     game::mark(3, (c.extractors + 100 * c.energy + 10000 * c.factories) as i32);
-    run_makers(player, &c, memory, now);
+    // Power: metal makers and other heavy users off or on.
+    power::run(player, &mut memory.power, now);
     let recalled = c.commander.filter(|&commander| recall_commander(commander, memory, world, now));
     if audit::ON {
         let counts = [c.extractors, c.energy, c.factories, c.unfinished.count as u32, c.idle_builders.count as u32, c.makers.count as u32, c.towers];

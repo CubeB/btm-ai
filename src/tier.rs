@@ -466,7 +466,7 @@ pub fn pass(player: Player, memory: &mut super::Memory, c: &Census, world: &Worl
     if let Some(builder) = found.builder {
         let stood = stood(builder, memory, now);
         if !broken && (builder.free() || builder.stranded() || stood) {
-            saving = work(builder, player, memory, c, world, now);
+            saving = work(builder, player, memory, world, now);
         }
     }
     // It is owed no more than is left to pay of what it builds, or than what it saves for. With neither (an enemy
@@ -510,7 +510,7 @@ fn standing(player: Player, centre: Cell) -> Option<Unit> {
 /// Work for an advanced constructor with nothing to do: the deposit it has in hand, then a metal maker while there
 /// is energy to run one a quarter of the time, then the better extractor or the energy building, whichever pays for itself sooner. A new thing
 /// is begun when its metal lies in the store: the metal it is waiting for, or 0.
-fn work(builder: Unit, player: Player, memory: &mut super::Memory, c: &Census, world: &World, now: u32) -> f32 {
+fn work(builder: Unit, player: Player, memory: &mut super::Memory, world: &World, now: u32) -> f32 {
     let def = builder.def();
     let Some((extractor, rate)) = extractor_of(def) else { return 0.0 };
     if deposit(builder, extractor, rate, player, memory, now) {
@@ -528,10 +528,11 @@ fn work(builder: Unit, player: Player, memory: &mut super::Memory, c: &Census, w
         return 0.0;
     }
     // The energy coming in beyond what is used with every maker on, and with every maker off.
-    let makers: f32 = c.makers.iter().map(|m| m.def().energy_use()).sum();
+    // Power: the other buildings that are switched with the makers count with them.
+    let makers = super::power::draw(player);
     let (income, used) = (player.energy_income(), player.energy_usage());
-    let spare = income - used - if memory.makers_on { 0.0 } else { makers };
-    let free = income - (used - if memory.makers_on { makers } else { 0.0 }).max(0.0);
+    let spare = income - used - if memory.power.on() { 0.0 } else { makers };
+    let free = income - (used - if memory.power.on() { makers } else { 0.0 }).max(0.0);
     // The maker that makes most of its energy, and the energy building that gives most for its metal.
     let maker = best_built(def, Want::Maker, |d| d.metal_made() / d.energy_use().max(1.0)).filter(|&k| Def::of_kind(k).metal_made() > 0.0);
     let energy = best_built(def, Want::Energy, |d| d.energy_out() / d.metal_cost().max(1.0));

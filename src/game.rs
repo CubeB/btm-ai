@@ -842,6 +842,16 @@ impl Def {
         rf(self.0 + L::UnitDef::energyuse).max(0.0)
     }
 
+    /// Can be switched on and off (`onoffable`).
+    pub fn onoffable(self) -> bool {
+        r32(self.0 + L::UnitDef::flags2) & 0x04 != 0
+    }
+
+    /// Does a builder's work: builds, repairs or helps at some rate.
+    pub fn works(self) -> bool {
+        ru16(self.0 + L::UnitDef::buildRate) != 0
+    }
+
     /// Built on water only.
     pub fn needs_water(self) -> bool {
         r16(self.0 + L::UnitDef::minwaterdepth) > 0
