@@ -513,6 +513,16 @@ impl Unit {
         (order != 0).then_some(Order(order))
     }
 
+    /// The guard order the unit holds: its first order, or one behind what the guard has given the unit to do (to
+    /// help the factory build, to repair it, to attack). Of an order given in this pass, only that one counts.
+    pub fn guard(self) -> Option<Order> {
+        let guards = |o: &Order| o.kind() == ORDER_GUARD || o.kind() == ORDER_AIR_GUARD;
+        match given_to(self) {
+            Some(i) => Some(Order(i as u32)).filter(guards),
+            None => self.queue().take(8).find(guards),
+        }
+    }
+
     /// The cell the unit is on its way to, when its first order is to go to a place.
     pub fn going_to(self) -> Option<Cell> {
         self.order().filter(|o| o.kind() == ORDER_MOVE).map(Order::cell)
@@ -530,6 +540,9 @@ pub const ORDER_HELP: u32 = 23;
 /// The kind of a factory's order to build (`BuildingBuild`), and of the order to wait (`Wait`).
 pub const ORDER_FACTORY: u32 = 12;
 const ORDER_WAIT: u32 = 66;
+/// The kind of the order to guard a unit: on the ground (`Follow_Ground`) and in the air (`VTOL_Follow`).
+const ORDER_GUARD: u32 = 18;
+const ORDER_AIR_GUARD: u32 = 49;
 
 /// An order given in this pass. What a mod sends is done only when the call has ended, so the unit's record has the order
 /// it had before: the parts of a pass read this first, or a second one would give its own order to a unit that has one.
@@ -1054,6 +1067,8 @@ enum To {
     Reclaim,
     /// To build on a place (14).
     Build,
+    /// To guard a unit (7): a builder that guards a factory helps it build.
+    Guard,
 }
 
 const UNIT_ARMED: u32 = 0x8000_0000;
@@ -1092,8 +1107,14 @@ impl Unit {
             }
             (To::Reclaim, Some(_)) if flags2 & 0x400 != 0 => pick(59, ORDER_RECLAIM),
             (To::Build, _) if !stands && r32(def.0 + L::UnitDef::ids) != 0 => pick(54, ORDER_BUILD),
+            (To::Guard, Some(t)) if flags2 & 0x20 != 0 && self.friendly(t) => pick(ORDER_AIR_GUARD, ORDER_GUARD),
             _ => 0,
         }
+    }
+
+    /// Whether a unit is the player's own or an ally's.
+    fn friendly(self, other: Unit) -> bool {
+        other.owner() == self.owner() || Player::of_slot(self.owner()).allied_with(other.owner())
     }
 
     /// The mode-3 rule.
@@ -1192,6 +1213,16 @@ pub fn order_special(unit: Unit, target: Unit) -> bool {
 /// Orders a builder to help build an unfinished unit, in place of what it was doing. Whether it can.
 pub fn order_help(builder: Unit, unfinished: Unit) -> bool {
     order(builder, To::Help, Some(unfinished), None, [0; 2])
+}
+
+/// Whether a unit can be ordered to guard another.
+pub fn can_guard(unit: Unit, target: Unit) -> bool {
+    unit.order_kind(To::Guard, Some(target)) != 0
+}
+
+/// Orders a unit to guard another, in place of what it was doing. Whether it can.
+pub fn order_guard(unit: Unit, target: Unit) -> bool {
+    order(unit, To::Guard, Some(target), None, [0; 2])
 }
 
 /// Orders a builder to reclaim a unit, in place of what it was doing: the unit is taken apart, and its ground is free

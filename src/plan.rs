@@ -41,6 +41,11 @@ pub mod power;
 #[path = "danger.rs"]
 pub mod danger;
 
+/// Work: what the commander does over a match, and the builders that guard a factory. A part of the plan; every place
+/// that asks it is marked "Work".
+#[path = "work.rs"]
+mod work;
+
 /// What a builder may be asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Want {
@@ -160,6 +165,8 @@ pub struct Memory {
     tier: tier::Memory,
     /// Guard: what it keeps.
     guard: guard::Memory,
+    /// Work: what it keeps.
+    work: work::Memory,
 }
 
 pub const NO_MEMORY: Memory = Memory {
@@ -178,6 +185,7 @@ pub const NO_MEMORY: Memory = Memory {
     vents: None,
     tier: tier::NO_MEMORY,
     guard: guard::NO_MEMORY,
+    work: work::NO_MEMORY,
 };
 
 impl Memory {
@@ -213,7 +221,9 @@ impl Memory {
     /// Whether a builder on its way to a site, or to a building it is to help, has stood in one cell for the seconds
     /// of `UNSTICK`, or has come no nearer the place for those of `UNSTICK_FAR`.
     fn stood(&mut self, unit: Unit, now: u32) -> bool {
+        // Work: a guard that walks to what its factory builds is on no way of the plan's.
         let order = unit.order().filter(|o| (o.kind() == game::ORDER_BUILD || o.kind() == game::ORDER_HELP) && o.state() <= 1);
+        let order = order.filter(|_| unit.guard().is_none());
         let walking = order.is_some();
         let (number, at) = (unit.number() as u16, (unit.cell().x as i16, unit.cell().y as i16));
         let known = self.walkers.iter().position(|w| w.number == number);
@@ -290,6 +300,7 @@ pub fn begin() {
     }
     sea::begin();
     tier::begin();
+    work::begin();
 }
 
 fn held() -> &'static [(Cell, Cell)] {
@@ -360,6 +371,8 @@ struct Census {
     makers: Some8,
     /// Buildings not yet finished.
     unfinished: Some8,
+    /// Work: buildings that are finished, of every kind.
+    built: u32,
 }
 
 fn census(player: Player, memory: &mut Memory, now: u32) -> Census {
@@ -377,6 +390,7 @@ fn census(player: Player, memory: &mut Memory, now: u32) -> Census {
         idle_factories: Some8::NONE,
         makers: Some8::NONE,
         unfinished: Some8::NONE,
+        built: 0,
     };
     // SAFETY: the module runs on one thread, and nothing reads the table while it is filled.
     let table = unsafe { &mut *(&raw mut OWNED) };
@@ -429,6 +443,7 @@ fn census(player: Player, memory: &mut Memory, now: u32) -> Census {
         if unit.unfinished() {
             c.unfinished.add(unit);
         }
+        c.built += !unit.unfinished() as u32;
         if def.is_builder() {
             c.factories += 1;
             if !unit.unfinished() && unit.idle() {
@@ -1075,6 +1090,10 @@ fn left_to_nearer(builder: Unit, place: Cell, player: Player, nearer: i32) -> bo
 /// Orders the builder to build for the want, if it has a type for it and there is a site. With `far` the commander
 /// looks for an extractor's site as far as a constructor does.
 fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memory, world: &World, now: u32) -> bool {
+    // Work: a commander whose job is to guard takes the wants of the base alone.
+    if work::refuses(builder, want, player, memory) {
+        return false;
+    }
     // Guard: the post that needs a tower most has a place of its own.
     if want == Want::Post {
         return guard::build(builder, player, memory, world, now);
@@ -1129,6 +1148,10 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
             }
         };
         if let Some(at) = site {
+            // Work: left to the commander, or by it to a constructor.
+            if work::leaves(builder, want, kind, at, player, memory, world) {
+                return false;
+            }
             game::order_build(builder, kind, at);
             let (first, size) = claim(at, def);
             let foot = def.footprint();
@@ -1415,15 +1438,21 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
         let wanted = wants(player, &c, memory, now).map(|w| w.map_or(0, audit::class_of));
         audit::begin(slot, player, c.commander, recalled.is_some(), counts, wanted, now);
     }
-    if c.idle_builders.count > 0 {
-        let pick = memory.turn as usize % c.idle_builders.count;
-        memory.turn = memory.turn.wrapping_add(1);
-        if audit::ON {
-            audit::picked(slot, c.idle_builders.units[pick], c.idle_builders.units[pick] == recalled);
+    // Work: beside the idle builder whose turn it is, one that guards a factory is looked at for work.
+    let guarding = work::look(player, &mut memory.work, c.built, recalled, world, now);
+    if c.idle_builders.count > 0 || guarding.is_some() {
+        let mut picked = None;
+        if c.idle_builders.count > 0 {
+            let pick = memory.turn as usize % c.idle_builders.count;
+            memory.turn = memory.turn.wrapping_add(1);
+            if audit::ON {
+                audit::picked(slot, c.idle_builders.units[pick], c.idle_builders.units[pick] == recalled);
+            }
+            picked = c.idle_builders.units[pick].filter(|&b| Some(b) != recalled);
         }
-        if let Some(builder) = c.idle_builders.units[pick].filter(|&b| Some(b) != recalled) {
+        for builder in [picked, guarding.filter(|&g| Some(g) != picked)].into_iter().flatten() {
             // One that is here because it stood on its way (`UNSTICK`) has an order still.
-            if UNSTICK > 0 && !builder.free() && !builder.stranded() {
+            if UNSTICK > 0 && !builder.free() && !builder.stranded() && builder.guard().is_none() {
                 memory.unstick(builder, now);
             }
             // Air arm: an anti-air tower comes before the wants where the enemy flies (`air::AA`).
@@ -1439,7 +1468,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
                 // Danger: the commander helps at no building that enemies reach.
                 let threats = danger::Threats::sites(builder, builder.cell(), if HELP_REACH == 0 { 1024 } else { HELP_REACH }, memory.anchor);
                 let near = |u: &Unit| (HELP_REACH == 0 || distance(u.cell(), builder.cell()) <= HELP_REACH) && !memory.barred(u.cell(), builder.kind()) && !tier::left_alone(*u, player) && !threats.bars(u.cell());
-                let nearest = c.unfinished.iter().filter(near).min_by_key(|u| distance(u.cell(), builder.cell()));
+                let nearest = c.unfinished.iter().filter(near).filter(|&u| work::helps(builder, u, world)).min_by_key(|u| distance(u.cell(), builder.cell()));
                 if let Some(unfinished) = nearest {
                     if game::order_help(builder, unfinished) {
                         busy = true;
@@ -1450,8 +1479,12 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
                     }
                 }
             }
-            if !busy && IDLE_FAR && builder.def().is_commander() {
-                build(builder, Want::Extractor, true, player, memory, world, now);
+            if !busy && IDLE_FAR && builder.def().is_commander() && !work::homebound(builder) {
+                busy = build(builder, Want::Extractor, true, player, memory, world, now);
+            }
+            // Work: with nothing to build and nothing to help, a factory is guarded.
+            if !busy {
+                work::guard(builder, player, world, now);
             }
         }
     }
