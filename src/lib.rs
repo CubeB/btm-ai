@@ -148,6 +148,7 @@ fn pass(player: u32, s: &mut PlayerState) {
     air::trace(&s.air);
     plan::sea::trace(&s.sea, &world);
     army::trace(player, &s.army, &world);
+    air::account(&s.air);
 }
 
 #[panic_handler]
