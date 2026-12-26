@@ -651,7 +651,8 @@ fn rate(def: Def, kind: u32, want: Want, player: Player, world: &World) -> f32 {
     let cost = def.metal_cost().max(1.0);
     match want {
         Want::Extractor | Want::Maker | Want::Storage => -cost,
-        // The cheapest (an anti-air tower, where a constructor has one), or by what it is worth in a fight for its metal.
+        // The cheapest (without `guard::KINDS_APART` an anti-air tower, where a constructor has one), or by what it is
+        // worth in a fight for its metal.
         Want::Tower if TOWER_BY_WORTH => crate::army::sqrt(def.max_health() as f32 * def.firepower()) / cost,
         // Guard: the strongest the player can pay for (`guard::rate_gun`).
         Want::Tower | Want::Post | Want::OtherTower => guard::rate_gun(def, player).unwrap_or(-cost),

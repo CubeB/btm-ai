@@ -18,7 +18,7 @@ use crate::sight;
 /// Whether gun towers and anti-air towers are chosen and counted apart. Without it a constructor asked for a gun tower
 /// builds the cheapest of either, which is the anti-air tower, and each anti-air tower, whoever asked for it, is one gun
 /// tower fewer.
-pub const KINDS_APART: bool = knob!("TOWER_KINDS", 0) != 0.0;
+pub const KINDS_APART: bool = knob!("TOWER_KINDS", 1) != 0.0;
 /// Whether the economy buildings outside the base are guarded.
 const OUTPOSTS: bool = knob!("OUTPOSTS", 0) != 0.0;
 /// Whether the factories and the places in the base where something was lost are guarded; the most gun towers the base
