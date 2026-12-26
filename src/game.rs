@@ -284,6 +284,12 @@ impl MetalRow {
         ru16(self.0 + L::Cell::SIZE * x as u32 + L::Cell::feature) != NO_FEATURE
     }
 
+    /// Whether a vent's first cell is the cell `x`, which must be on the map.
+    pub fn vent(&self, x: i32) -> bool {
+        let cell = self.0 + L::Cell::SIZE * x as u32;
+        ru16(cell + L::Cell::feature) < 0xfffb && feature_marks(cell) & FEATURE_VENT != 0
+    }
+
     /// The lowest and the highest ground of the cell `x`, which must be on the map.
     pub fn ground(&self, x: i32) -> (i32, i32) {
         let cell = self.0 + L::Cell::SIZE * x as u32;
@@ -719,6 +725,29 @@ impl Def {
         let (low, high) = (r32(game() + L::Game::windSpeedMin) as i32, r32(game() + L::Game::windSpeedMax) as i32);
         let over = (r32(game() + L::Game::windSpeedDenominator) as i32).max(1);
         per * (low + high) as f32 / (2 * over) as f32
+    }
+
+    /// How far a wind generator's energy in the map's middling wind lies above what it gives in the least wind.
+    pub fn wind_swing(self) -> f32 {
+        let per = rf(self.0 + L::UnitDef::windgenerator);
+        if !WIND || per <= 0.0 {
+            return 0.0;
+        }
+        let (low, high) = (r32(game() + L::Game::windSpeedMin) as i32, r32(game() + L::Game::windSpeedMax) as i32);
+        let over = (r32(game() + L::Game::windSpeedDenominator) as i32).max(1);
+        per * (high - low).max(0) as f32 / (2 * over) as f32
+    }
+
+    /// The work it takes to build one.
+    pub fn build_time(self) -> u32 {
+        r32(self.0 + L::UnitDef::buildtime)
+    }
+
+    /// Whether the yard map has a cell that must lie on a vent (the mark 0x80, `specs/map.md`).
+    pub fn needs_vent(self) -> bool {
+        let yard = address(r32(self.0 + L::UnitDef::yardmap));
+        let foot = self.footprint();
+        yard != 0 && (0..foot.x * foot.y).any(|k| r8(yard + k as u32) & 0x80 != 0)
     }
 
     pub fn max_health(self) -> u32 {
