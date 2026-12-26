@@ -160,6 +160,11 @@ is, which a refactor is checked by: a build that plays as the one before gives e
 as many won as lost. The knobs that a level sets (`FOG`, `AIR`, `RAID`, `DGUN`, `TOWERS_MOST`, `STRIKE`) change the
 level `Hard`, and the other levels where those do not set them.
 
+**On without having been measured.** The rules of issues 16 to 24 (2026-12-26) were turned on together, by their logic alone:
+no match has been played with them. Each can be left out by setting its knob to 0: `VENT_SECONDS`, `ENERGY_COUNTS` and
+`WORK_COUNTS`, `WIND_STEADY`, `ENERGY_TO_METAL` and `HEAVY_USE`, `BUILDINGS_FIRST` (with `GUARD_FACTORY`), `COMMANDER_DANGER`, `WALL`,
+`REBUILD_FRONT` and `TEETH`.
+
 **Looking inside.** A build with one of these knobs writes to the terminal (`Log`), and plays as one without:
 
 | Knob | What is written |
@@ -199,8 +204,8 @@ The unit types are told apart by what their definitions say (what they build, ma
 either side and added units work.
 
 - **Economy** (`src/plan.rs`). Each second one idle builder is given the most needed of: energy while building has
-  stalled, two extractors and two energy buildings for the opening, the first factory, gun towers in front of the base
-  (one a factory, to four), more factories while metal piles up (to five, a second of a cheap one before the first of a
+  stalled, two extractors and two energy buildings for the opening, the first factory, gun towers on the outside of the
+  base (one a factory, to four; see "Defences"), more factories while metal piles up (to five, a second of a cheap one before the first of a
   dear one), and otherwise another extractor, without limit; with no site left for one, a metal maker while energy is to
   spare. A builder with nothing to build helps finish the nearest unfinished building. A builder that found no way to
   where it was sent counts as idle: the game tries an order to go to a place again for good, and one to a place under
@@ -221,14 +226,38 @@ either side and added units work.
 - **Production.** An idle factory is given one unit: a constructor while the player has fewer than two, then of the
   fighting units worth making (health and firepower for their metal, at least 60% of the factory's best: for ARM's
   vehicle plant, Flashes alone) the one it has fewest of for its worth.
-- **Metal makers** go off when the energy store falls below a quarter and on above 70%. What they take is not counted
-  as a need for more energy.
-- **The commander** builds, but looks for extractor sites near it only, and goes home when it is hurt (below 60% health),
+- **Energy.** Energy buildings are rated by the energy they give for their metal, a part of their energy cost and a part of
+  their build time (`ENERGY_COUNTS`, `WORK_COUNTS`), so that wind generators come before solar collectors from an average
+  wind of about 9.4 on, where by the metal alone they did from 7.2. A wind generator counts for less where the wind can
+  drop (`WIND_STEADY`). Geothermal plants (`src/vent.rs`) are built on the map's vents, which the search round the base does
+  not find: once a factory stands and the income pays for one within two minutes (`VENT_SECONDS`), a constructor takes the
+  nearest free vent within 160 cells that it can walk to and that no known enemy covers. One left unfinished is finished
+  by the next constructor.
+- **What runs on spare energy** (`src/power.rs`). Metal makers, and any other building that can be switched and takes 32
+  energy a second or more (`HEAVY_USE`), are switched off while the energy store is low, and while the stored energy is no
+  more than twice the stored metal (`ENERGY_TO_METAL`). A metal store bigger than the energy store is judged by how full it
+  is. Factories, builders and extractors are never switched off. What metal makers take is not counted as a need for more
+  energy.
+- **The commander's work** (`src/work.rs`). Until the player has ten finished buildings (`BUILDINGS_FIRST`) the commander
+  builds: constructors leave it the factories, and it leaves extractors far from the base to them. From then on it guards a
+  factory (`GUARD_FACTORY`), so that its build speed goes into units, and builds again when the base needs a factory, a
+  tower, energy or an extractor close by. A constructor with nothing to build or help guards a factory too. Builders begin
+  to guard only when metal and energy can feed them, and stop when either runs out.
+- **The commander's safety.** It looks for extractor sites near it only, and goes home when it is hurt (below 60% health),
   an enemy fighting unit is near the base, or the enemy commander is near it. It is home within ten cells of the
   base; with `HOME_RAIDED` (not measured) within that many while it is not hurt and the enemy near it is no commander,
   so that raiders do not call it back from a site farther out each time it sets off for it. With `FLEE` (off, not
   played in the arena) it is not sent home from the enemy commander but away from it, wherever the two are, and
-  keeps that many cells outside the blast of a commander's death.
+  keeps that many cells outside the blast of a commander's death. It also goes home, from wherever it is, when the enemy
+  ground units near it and the towers that reach it would kill it within 600 ticks (`src/danger.rs`, `COMMANDER_DANGER`: three
+  Peewees do, two do not). It builds nothing where they are that strong or where a tower reaches, and is stopped on its way
+  to such a place, except that mobile units do not keep it from a site within 16 cells of its base. It walks up to an enemy
+  to D-gun it only while unhurt and only where that is safe. The way there is not looked at, only the place.
+- **Defences** (`src/guard.rs`, `src/wall.rs`). The plan's gun towers go just outside the outermost buildings of the base, on
+  the side of the nearest enemy base that the player knows of, and move out as the base grows (`WALL`), to 28 cells from its
+  middle at the most. A tower lost in the base is built again near where it stood once it is quiet there (`REBUILD_FRONT`).
+  Where a gun tower was lost, a constructor also builds a short row of dragon's teeth in front of the tower that stands
+  there, on the side the raid came from, with gaps that units can pass (`TEETH`, five).
 - **Army** (`src/army.rs`). Fighting units gather in front of the base, leave together as a wave of six (three after two
   minutes) for the nearest enemy building (with `WALK_TARGET` the nearest they can walk to: see Water), and are
   followed by later units in batches of three. A unit is ordered to
