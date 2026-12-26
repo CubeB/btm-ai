@@ -57,7 +57,8 @@ pub fn wanted(player: Player, memory: &super::Memory, now: u32) -> bool {
                 return false;
             }
         } else if unit.unfinished() {
-            if def.needs_vent() {
+            // One that nobody works on is no reason to wait: the want is then to finish it (`build`).
+            if def.needs_vent() && !left(unit, player) {
                 return false;
             }
         } else {
@@ -65,6 +66,13 @@ pub fn wanted(player: Player, memory: &super::Memory, now: u32) -> bool {
         }
     }
     factory
+}
+
+/// Whether an unfinished building is left: none of the player's builders builds it or helps to. Its builder was killed
+/// or called away, and nothing else brings one back to a plant far from the base.
+fn left(plant: Unit, player: Player) -> bool {
+    let works = |u: Unit| u.order().is_some_and(|o| (o.kind() == game::ORDER_BUILD || o.kind() == game::ORDER_HELP) && o.target() == Some(plant));
+    !player.units().any(|u| u.def().mobile() && works(u))
 }
 
 /// Whether the player's income carries a plant (`VENT_SECONDS`).
@@ -84,6 +92,13 @@ pub fn build(builder: Unit, player: Player, memory: &mut super::Memory, world: &
     };
     let rated = |kind: u32| rate(Def::of_kind(kind), kind, Want::Vent, player, world);
     let Some(kind) = builder.def().builds().filter(plant).max_by(|&a, &b| rated(a).total_cmp(&rated(b))) else { return false };
+    // One that was left unfinished comes before a new one.
+    let from = builder.cell();
+    let begun = |u: &Unit| u.unfinished() && !u.def().mobile() && u.def().needs_vent() && left(*u, player) && !memory.barred(u.cell(), builder.kind());
+    let reached = |u: &Unit| distance(from, u.cell()) <= REACH[1] && terrain::joined(from, u.cell()) && !threatened(player.slot(), u.cell());
+    if let Some(plant) = player.units().filter(begun).filter(reached).min_by_key(|u| distance(from, u.cell())) {
+        return game::order_help(builder, plant);
+    }
     // Looked for once in a match, over the whole map: vents neither come nor go.
     if !*memory.vents.get_or_insert_with(any_vent) {
         return false;
