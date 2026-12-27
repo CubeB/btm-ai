@@ -245,6 +245,17 @@ pub fn map_size() -> Cell {
     Cell { x: r32(game() + L::Game::width) as i32, y: r32(game() + L::Game::height) as i32 }
 }
 
+/// The map's start positions, as cells: the places a player may start at, which every player knows from the map. Who
+/// starts at which is not read. (The mission record's rules, `specs/mission.md`.)
+pub fn start_positions() -> impl Iterator<Item = Cell> {
+    let mission = address(r32(game() + L::Game::net));
+    let (rules, count) = if mission == 0 { (0, 0) } else { (address(r32(mission + L::Mission::rules)), r32(mission + L::Mission::ruleCount)) };
+    (0..if rules == 0 { 0 } else { count.min(64) })
+        .map(move |i| rules + L::MissionRule::SIZE * i)
+        .filter(|&rule| r32(rule + L::MissionRule::type_) == 1)
+        .map(|rule| Cell { x: r16(rule + L::MissionRule::x) >> 4, y: r16(rule + L::MissionRule::z) >> 4 })
+}
+
 /// The height of the sea: ground below it is under water.
 pub fn sea_level() -> i32 {
     r8(game() + L::Game::seaLevel) as i32
@@ -646,6 +657,7 @@ const WIND: bool = crate::knob::knob!("WIND", 1) != 0.0;
 const BURST: bool = crate::knob::knob!("BURST", 1) != 0.0;
 const DEF_COMMANDER: u32 = 0x1000;
 const DEF_FLYING: u32 = 0x800;
+const DEF_STEALTH: u32 = 0x100;
 
 /// A unit type's definition.
 #[derive(Clone, Copy)]
@@ -681,6 +693,11 @@ impl Def {
 
     pub fn flies(self) -> bool {
         r32(self.0 + L::UnitDef::flags1) & DEF_FLYING != 0
+    }
+
+    /// Never shown by radar (`specs/los_radar.md`).
+    pub fn stealth(self) -> bool {
+        r32(self.0 + L::UnitDef::flags1) & DEF_STEALTH != 0
     }
 
     /// Has a weapon that does damage. Every type has a first weapon, an empty one where it has none (`ARMED_BY_SLOT`
