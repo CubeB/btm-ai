@@ -1,6 +1,6 @@
 [package]
 name = "ai_plus"
-version = "1.4.1"
+version = "1.5.0"
 edition = "2021"
 publish = false
 description = "A computer player for btm, as a mod"

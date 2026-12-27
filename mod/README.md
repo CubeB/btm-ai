@@ -7,10 +7,10 @@ own. Campaign missions are left as they are.
   towers, and flak against heavy aircraft.
 - In long games it moves on to the second tier: moho mines in place of its extractors, and advanced units in its waves.
 - It gathers its army and attacks in waves: your buildings first, and your commander when the wave is strong enough.
-- Its commander uses the D-gun on any armed enemy that comes within reach.
-
-- With Factory Roulette in the match it plays by its rules: it rolls, buys slots, keeps or discards what it rolled, and builds
-  only what is in its slots.
+- Its commander uses the D-gun on any armed enemy that comes within reach, but stays out of enemy bases and keeps clear of an
+  enemy commander.
+- With Factory Roulette 0.10.2 or 0.11.0 in the match it plays by its rules: it rolls, buys slots, keeps or discards what it
+  rolled, and builds only what is in its slots. It does not know version 0.12.0 yet, and plays as if it were not there.
 
 It gets no extra metal, energy or units at any level. Even on Easy it is stronger than the game's own computer player.
 

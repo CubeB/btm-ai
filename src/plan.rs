@@ -855,11 +855,11 @@ const SITE_TESTS: u32 = knob!("SITE_TESTS", 96) as u32;
 /// (`BARREN_MAKERS`), which builds its energy by the base and has no other. Around a base in a corner of the map
 /// three sites in four are off it, and they use the tests up within 20 cells: on Steel Jungle, where the first start
 /// is 13 cells from one edge and 18 from the other among buildings, a builder found sites for three wind generators
-/// and then none for a fourth or for a factory. It is 1 because the others change a match on an ordinary map: at
-/// 3 a base by an edge is laid out otherwise from its first buildings on, and at 2 a builder that found no site for
-/// an energy building, and helped at a building, now finds one (Greenhaven, from the first and from the tenth
-/// minute).
-const SITE_ON_MAP: u32 = knob!("SITE_ON_MAP", 1) as u32;
+/// and then none for a fourth or for a factory. It is 2: at 1 a player whose base is by an edge of the map wanted a
+/// second factory from the fifth minute, found no site for one in 45 searches a minute, and sat on a full store of
+/// metal with one factory to the end (Great Divide, the second start). At 3 a base by an edge is laid out otherwise
+/// from its first buildings on.
+const SITE_ON_MAP: u32 = knob!("SITE_ON_MAP", 2) as u32;
 
 /// The clear cells kept between two buildings: room for units to pass.
 const GAP: i32 = 3;

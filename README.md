@@ -1006,9 +1006,11 @@ Fields won at 35310 and ahead by 47 units to 27, Hundred Isles won at 13140 and 
   and 18 from the other, among buildings. Three sites in four of a ring around it are off the map and used up the
   96 placement tests within 20 cells: with the makers' energy to build, a builder found sites for three wind
   generators and none for a fourth or for a factory, and the player had four units after 20 minutes. Where a search
-  finds no site at all it is now made once more with the sites off the map passed over, for a player whose start
-  has no deposit only: for every player (`SITE_ON_MAP` 2) Greenhaven changes from tick 16800, where a builder that
-  had found no site for an energy building finds one, and with the first search itself so (3) from tick 1800.
+  finds no site at all it is now made once more with the sites off the map passed over. That was at first for a
+  player whose start has no deposit only (`SITE_ON_MAP` 1), and is for every player since 1.5 (2): at the second start
+  of Great Divide, by the map's edge, a second factory was the first want from the fifth minute, up to 45 searches a
+  minute found no site for it, and the metal store was full with one factory to the end. With it the second factory
+  stands by minute 6. With the first search itself so (3) Greenhaven changes from tick 1800.
 
 A build with no knob set plays Greenhaven and Painted Desert (first start, against the game's own player) as the
 build before it, byte for byte in the reports of every 20 seconds.
