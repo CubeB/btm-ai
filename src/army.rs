@@ -146,6 +146,31 @@ impl Memory {
     }
 }
 
+/// What the match log reads of the army's account.
+pub(crate) struct Account {
+    pub attacking: bool,
+    pub striking: bool,
+    pub stuck: bool,
+    pub regroup: bool,
+    pub gave_up_at: Option<u32>,
+    pub peak: u32,
+}
+
+impl Memory {
+    pub(crate) fn account(&self) -> Account {
+        let &Memory { attacking, striking, stuck, regroup, gave_up_at, peak, .. } = self;
+        Account { attacking, striking, stuck, regroup, gave_up_at, peak }
+    }
+}
+
+/// Whether a unit is of a player's wave, by the player's kept state at `state` (`keep::player_state`).
+pub(crate) fn kept_in_wave(state: *const u8, unit: Unit) -> bool {
+    let n = unit.number() as usize % MARKS;
+    let at = core::mem::offset_of!(crate::PlayerState, army) + core::mem::offset_of!(Memory, wave) + n / 32 * 4;
+    // SAFETY: a word of the wave's marks, inside the kept state.
+    unsafe { core::ptr::read_unaligned(state.add(at).cast::<u32>()) & (1 << (n % 32)) != 0 }
+}
+
 pub(crate) fn is_fighter(def: Def) -> bool {
     // Sea: a ship is the navy's to order (`plan::sea`), and none of the army's, the raiders' or the scouts'.
     def.mobile() && def.armed() && !def.is_builder() && !def.is_commander() && !crate::plan::sea::keeps(def)

@@ -76,6 +76,7 @@ pub mod PassMap {
 
 pub mod Player {
     pub const active: u32 = 0;
+    pub const info: u32 = 39;
     pub const unitsBegin: u32 = 103;
     pub const unitsEnd: u32 = 107;
     pub const type_: u32 = 115;
@@ -87,11 +88,18 @@ pub mod Player {
     pub const metalUsage: u32 = 160;
     pub const energyCapacity: u32 = 164;
     pub const metalCapacity: u32 = 168;
+    pub const totalEnergyProduced: u32 = 172;
     pub const totalMetalProduced: u32 = 180;
+    pub const energyWasted: u32 = 204;
+    pub const metalWasted: u32 = 212;
     pub const kills: u32 = 252;
     pub const losses: u32 = 254;
     pub const allied: u32 = 264;
     pub const SIZE: u32 = 331;
+}
+
+pub mod PlayerInfo {
+    pub const map: u32 = 0;
 }
 
 pub mod SimGlobals {

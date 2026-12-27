@@ -62,7 +62,7 @@ def imports(module):
 
 
 # The most of the window that the module's data may take (`DATA` in src/keep.rs): the rest is its stack.
-DATA = 15360
+DATA = 19456
 
 
 def data_size(module):

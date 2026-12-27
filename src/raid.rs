@@ -218,6 +218,21 @@ pub fn forget() {
     *party(0) = NO_PARTY;
 }
 
+/// What the match log reads of the party of the pass in hand.
+pub(crate) struct Account {
+    pub out: bool,
+    pub raiders: u32,
+    pub made: u32,
+    pub lost: u32,
+    pub extractors: u32,
+    pub others: u32,
+}
+
+pub(crate) fn account() -> Account {
+    let p = party(0);
+    Account { out: p.out, raiders: p.count() as u32, made: p.made, lost: p.lost, extractors: p.extractors, others: p.others }
+}
+
 /// Whether a unit is one of the player's raiders: the army leaves those alone.
 pub fn holds(slot: u32, unit: Unit) -> bool {
     size() != 0 && party(slot).has(unit)

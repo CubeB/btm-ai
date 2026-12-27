@@ -133,6 +133,13 @@ pub struct Memory {
     tier: tier::Memory,
 }
 
+impl Memory {
+    /// When the commander was last sent home (`matchlog`).
+    pub(crate) fn recalled(&self) -> u32 {
+        self.recalled
+    }
+}
+
 pub const NO_MEMORY: Memory = Memory {
     anchor: None,
     turn: 0,
