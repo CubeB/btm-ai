@@ -374,13 +374,13 @@ fn first_lines() {
     let mut line = Line::new(None, "start");
     line.word("mod", env!("CARGO_PKG_VERSION")).word("level", level).pair("size", size.x, "x", size.y);
     line.int("fog", crate::level::fog() as i32).int("late", (game::ticks() > 90) as i32).write();
-    // The map's name, on a line of its own as it may have spaces.
-    if let Some(info) = (0..10).map(Player::of_slot).filter(|p| p.live()).map(|p| game::address(word(p.address() + L::Player::info))).find(|&a| a != 0) {
-        let mut line = Line::new(None, "map");
-        line.put(b" ");
-        line.text_at(info + L::PlayerInfo::map, 64);
-        line.write();
-    }
+    // The map's name, on a line of its own as it may have spaces: the mission's name, which a skirmish and a match
+    // between people have their map's in (`specs/mission.md`); a player's record of it is empty in both.
+    let mission = game::address(word(game::game() + L::Game::net));
+    let mut line = Line::new(None, "map");
+    line.put(b" ");
+    line.text_at(mission + L::Mission::missionName, 64);
+    line.write();
     for p in 0..10 {
         let player = Player::of_slot(p);
         if !player.live() {

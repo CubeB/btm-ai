@@ -101,9 +101,9 @@ def weak_spots(players, slot):
             behind = None
     if behind is not None:
         found.append(f"army value below half of the enemy's from minute {behind // 1800} to the end")
-    idle = [(t, number(v.get("idle"))) for t, v in player["act"] if number(v.get("idle")) >= 40]
-    if len(idle) >= 4:
-        found.append(f"factories idle 40% or more in {len(idle)} half-minutes, the first at {clock(idle[0][0])}")
+    idle = [(t, number(v.get("idle"))) for t, v in player["act"] if number(v.get("idle")) >= 40 and number(v.get("secs"))]
+    if len(idle) >= 4 and len(idle) * 4 >= len(player["act"]):
+        found.append(f"factories idle 40% or more in {len(idle)} of {len(player['act'])} half-minutes, the first at {clock(idle[0][0])}")
     for what, part, name in (("no metal", 0, "dry"), ("no energy", 1, "dry")):
         dry = sum(number(v.get(name), part) for _, v in player["act"])
         seconds = sum(number(v.get("secs")) for _, v in player["act"])
