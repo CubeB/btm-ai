@@ -72,6 +72,10 @@ const FLAK_TOWERS: u32 = knob!("FLAK_TOWERS", 4) as u32;
 /// its death is the match.
 const GUNS_COM: bool = knob!("GUNS_COM", 1) != 0.0;
 
+/// For testing a defence: bombers that pay no heed to anti-air weapons and go for the commander (1) or the
+/// extractors (2) first, as a person may who would rather lose the bombers than the chance. Off, 0.
+const RECKLESS: u32 = knob!("RECKLESS", 0) as u32;
+
 /// The cells added to the reach of an enemy's anti-air weapon: a bomber does not fly straight to its target.
 const CLEAR: i32 = 8;
 /// A bomber begins its run this many cells from its target, and goes back as far when its bombs are away. Nearer than
@@ -725,7 +729,10 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
     // health where no weapon known reaches has found one: it goes home, and the place is kept clear of. Not at the
     // base, where what fires at a bomber is an enemy that has come to it: the bombers would have no way out.
     let mut fled = 0u32;
-    if fog() {
+    if RECKLESS > 0 {
+        gun_count = 0;
+    }
+    if fog() && RECKLESS == 0 {
         for &(at, when) in memory.unseen.iter().flatten() {
             if now.wrapping_sub(when) < UNSEEN_FOR && gun_count < GUNS {
                 guns[gun_count] = (at, UNSEEN_REACH + CLEAR);
@@ -765,6 +772,8 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
     let mut target_count = 0;
     for known in sight::enemy(slot).filter(|k| k.fresh() && if all { !k.unit.submerged() } else { !reached(k.cell) }) {
         if let Some(worth) = target_worth(&known, all) {
+            let first = (RECKLESS == 1 && known.def.is_commander()) || (RECKLESS == 2 && known.def.extracts_metal());
+            let worth = if first { worth * 1000.0 } else { worth };
             if target_count < TARGETS {
                 let need = if known.def.is_commander() { COMMANDER_NEED } else { known.health.div_ceil(BOMBS_HIT * bomb).max(1) };
                 let cover = if all { guns.iter().filter(|&&(gun, reach)| distance(gun, known.cell) <= reach).count() as u32 } else { 0 };
