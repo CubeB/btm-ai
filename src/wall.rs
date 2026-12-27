@@ -22,6 +22,9 @@ pub(super) const REBUILD_FRONT: bool = knob!("REBUILD_FRONT", 1) != 0.0;
 /// A gun tower this near the place where one was lost has taken its place: the first two rings of sites around it
 /// (`PITCH`) are this near, for where wreckage lies on the first.
 const REBUILT: i32 = 2 * PITCH + 1;
+/// While a place where a tower was lost is not quiet yet, no tower of the plan's want is built for this many ticks after
+/// the loss: it would go up under the fire that the last one fell to.
+const REBUILD_WAIT: u32 = 3600;
 /// The dragon's teeth of a row (0: none are built).
 pub(super) const TEETH: i32 = knob!("TEETH", 5) as i32;
 /// The cells from a tower's middle to its row, and the open cells between two teeth, for units to pass.
@@ -85,28 +88,46 @@ fn rebuilt(at: Cell, player: Player) -> bool {
 
 impl Memory {
     /// The place the plan's next gun tower is built around: where one was lost in the base last, if it is quiet there
-    /// and no other has taken its place, and else the point outside the base.
-    pub fn tower_place(&self, player: Player, world: &World, now: u32) -> Cell {
+    /// and no other has taken its place, and else the point outside the base. None while the enemy that killed one in
+    /// the base is still about (`REBUILD_WAIT`).
+    pub fn tower_place(&self, player: Player, world: &World, now: u32) -> Option<Cell> {
         let slot = player.slot();
-        let lost = (REBUILD_FRONT && TOWERS_AGAIN > 0 && Memory::ON)
-            .then(|| {
-                let open = |r: &Raid| r.towers > 0 && distance(r.at, world.home) <= BASE_OUT && self.safe(r.at, slot, now) && !rebuilt(r.at, player);
-                raids(slot).filter(open).max_by_key(|r| r.tick).map(|r| r.at)
-            })
-            .flatten();
-        lost.unwrap_or_else(|| outside(player, world))
+        if REBUILD_FRONT && TOWERS_AGAIN > 0 && Memory::ON {
+            let open = |r: &Raid| r.towers > 0 && distance(r.at, world.home) <= BASE_OUT && !rebuilt(r.at, player);
+            if raids(slot).filter(open).any(|r| now.wrapping_sub(r.tick) < REBUILD_WAIT && !self.safe(r.at, slot, now)) {
+                return None;
+            }
+            if let Some(raid) = raids(slot).filter(open).filter(|r| self.safe(r.at, slot, now)).max_by_key(|r| r.tick) {
+                return Some(raid.at);
+            }
+        }
+        Some(outside(player, world))
     }
 }
 
-/// A site for a gun tower of the plan's want around `place`, or else around `World::front`. It is within `BASE_OUT` of
-/// home: one farther off would not be counted, and towers would be built without end.
+/// A site for a gun tower of the plan's want around `place`: the place itself where it is free, or the nearest that is;
+/// where a tower was lost only one that takes its place (`REBUILT`), and else outside the base, or at `World::front`. It
+/// is within `BASE_OUT` of home: one farther off would not be counted, and towers would be built without end.
 pub fn tower_site(def: Def, place: Cell, builder: Unit, player: Player, memory: &super::super::Memory, world: &World, now: u32) -> Option<Cell> {
     if !WALL && place == world.front {
         return base_site(def, place, builder, player, memory, now);
     }
     let foot = def.footprint();
-    let counted = |at: &Cell| distance(Cell { x: at.x + foot.x / 2, y: at.y + foot.y / 2 }, world.home) <= BASE_OUT && terrain::joined(builder.cell(), *at);
-    [place, world.front].into_iter().find_map(|around| base_site(def, around, builder, player, memory, now).filter(counted))
+    let middle = |at: Cell| Cell { x: at.x + foot.x / 2, y: at.y + foot.y / 2 };
+    let outer = outside(player, world);
+    let find = |around: Cell, most: i32| {
+        let first = Cell { x: around.x - foot.x / 2, y: around.y - foot.y / 2 };
+        // The search of the plan begins a step to one side of the place.
+        let there = def.site_metal(first) == Some(0)
+            && !crowded(first, def, player, memory, now)
+            && !memory.barred(around, builder.kind())
+            && !vent::spoils(def, first, memory)
+            && !danger::Threats::sites(builder, around, 0, memory.anchor).bars(around);
+        let site = if there { Some(first) } else { base_site(def, around, builder, player, memory, now) };
+        site.filter(|&at| distance(middle(at), around) <= most && distance(middle(at), world.home) <= BASE_OUT && terrain::joined(builder.cell(), at))
+    };
+    let again = if place != outer { find(place, REBUILT) } else { None };
+    again.or_else(|| find(outer, i32::MAX)).or_else(|| find(world.front, i32::MAX))
 }
 
 /// A quotient with no panic in it: the compiler's check of a division takes room in the module's data.
@@ -114,11 +135,11 @@ fn over(a: i32, b: i32) -> i32 {
     a.checked_div(b).unwrap_or(0)
 }
 
-/// Whether a cell is on the way from home to `World::front`.
+/// Whether a cell is on the way from home to `World::front`, or on from there as far again: a row stands beyond it.
 fn on_way(at: Cell, world: &World) -> bool {
     let (dx, dy) = (world.front.x - world.home.x, world.front.y - world.home.y);
     let square = (dx * dx + dy * dy).max(1);
-    let along = ((at.x - world.home.x) * dx + (at.y - world.home.y) * dy).max(0).min(square);
+    let along = ((at.x - world.home.x) * dx + (at.y - world.home.y) * dy).max(0).min(2 * square);
     distance(at, Cell { x: world.home.x + over(dx * along, square), y: world.home.y + over(dy * along, square) }) <= TEETH_WAY
 }
 
@@ -133,7 +154,9 @@ fn spoken_for(at: Cell, size: Cell, player: Player, memory: &super::super::Memor
         let (first, size) = claim(Cell { x: u.cell().x - foot.x / 2, y: u.cell().y - foot.y / 2 }, def);
         over((Cell { x: first.x - TEETH_GAP, y: first.y - TEETH_GAP }, Cell { x: size.x + 2 * TEETH_GAP, y: size.y + 2 * TEETH_GAP }))
     };
-    player.units().any(building) || memory.fresh(now).any(|s| over((s.at, s.size))) || held().iter().any(|&ground| over(ground))
+    // An ally's factory needs its way out too.
+    let allied = |p: &Player| p.slot() != player.slot() && p.live() && player.allied_with(p.slot());
+    player.units().any(building) || (0..10).map(Player::of_slot).filter(allied).flat_map(Player::units).any(building) || memory.fresh(now).any(|s| over((s.at, s.size))) || held().iter().any(|&ground| over(ground))
 }
 
 /// The metal under a tooth at `at` where one can be built there: none where the build test says no, or where anything
@@ -174,6 +197,8 @@ pub fn teeth(builder: Unit, player: Player, memory: &mut super::super::Memory, w
         }
         let known = (raid.from.x != raid.at.x || raid.from.y != raid.at.y) && distance(raid.from, at) > 2;
         let from = if known { raid.from } else { enemy_base(slot, world) };
+        // With no enemy known the row goes to the front, and not between the tower and the base.
+        let from = if from == world.home { world.front } else { from };
         let (dx, dy) = (from.x - at.x, from.y - at.y);
         let far = dx.abs().max(dy.abs()).max(1);
         // Far enough that the tooth is `TEETH_GAP` clear of the tower.
@@ -194,6 +219,7 @@ pub fn teeth(builder: Unit, player: Player, memory: &mut super::super::Memory, w
                 || on_way(centre, world)
                 || spoken_for(first, foot, player, memory, now)
                 || memory.barred(centre, builder.kind())
+                || vent::spoils(def, first, memory)
                 || !terrain::joined(builder.cell(), centre)
             {
                 continue;

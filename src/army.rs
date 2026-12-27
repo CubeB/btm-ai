@@ -601,7 +601,7 @@ pub fn world_pos(cell: Cell) -> [i32; 3] {
 /// Sends a unit against an enemy: it is ordered to attack the enemy itself, which takes it there and ends when the
 /// enemy is dead. (An order to attack a place never ends: the unit fires at the ground there for good.) A unit that
 /// cannot attack it (an anti-air unit sent at a building) goes along.
-fn strike(unit: Unit, enemy: Unit) {
+pub(crate) fn strike(unit: Unit, enemy: Unit) {
     // Sight: the enemy is where the player takes it to be.
     if !game::order_attack_unit(unit, enemy) && distance(unit.cell(), sight::cell(unit.owner(), enemy)) > ESCORT {
         game::order_move(unit, enemy.pos());
@@ -870,6 +870,8 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     let turns_back = holds && !memory.holding;
     memory.holding = holds;
     let line = attacker.filter(|_| holds).map(|a| wave::line(slot, world.home, cell(a)));
+    // Escort: units that wait for the next wave cover the constructors at work near them, away from the base.
+    let escorts = crate::escort::assign(slot, world, || army().filter(|u| !memory.in_wave(*u) && !guard.has(*u)));
     for unit in army() {
         let goes = goes(unit.def());
         // A wave called back to defend the base goes for what attacks it.
@@ -911,6 +913,8 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             send(unit);
         } else if let Some(intruder) = world.intruder {
             strike(unit, intruder);
+        } else if let Some(constructor) = escorts.with(unit) {
+            crate::escort::follow(slot, unit, constructor);
         } else if distance(unit.cell(), rally) > RALLY_NEAR {
             game::order_move(unit, world_pos(rally));
         }

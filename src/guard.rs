@@ -50,7 +50,7 @@ const EXTRACTOR_SECONDS: f32 = knob!("POST_SECONDS", 120);
 const RAIDED: f32 = knob!("POST_RAIDED", 2);
 /// A building more than this many cells from the middle of the base is outside it: the towers in front of the base
 /// stand 14 cells out, or just beyond its buildings but no farther than this (`wall`), and reach 19.
-const BASE_OUT: i32 = knob!("BASE_OUT", 28) as i32;
+pub const BASE_OUT: i32 = knob!("BASE_OUT", 28) as i32;
 /// What stands within this many cells of the middle of a post is on it. The least tower reaches 18 cells, and stands
 /// a few to one side.
 const COVER: i32 = 12;
@@ -173,12 +173,13 @@ impl Memory {
                 self.lose(slot, at, Def::of_kind(was.kind as u32), now);
             }
         }
-        // What stands now: what is outside the base first, should there be more than the table holds.
+        // What stands now: the gun towers first, then what is outside the base, should there be more than the table holds.
         let mut stood = [NONE_STOOD; STOOD];
         let mut count = 0;
-        for outside in [true, false] {
+        for round in 0..3 {
+            let turn = |u: &Unit| if is_gun(u.def()) { 0 } else if distance(u.cell(), home) > BASE_OUT { 1 } else { 2 };
             // Teeth are left out: a finished one is no unit, and each would count as a loss.
-            for unit in Player::of_slot(slot).units().filter(|u| !u.def().mobile() && !wall::is_tooth(u.def()) && (distance(u.cell(), home) > BASE_OUT) == outside) {
+            for unit in Player::of_slot(slot).units().filter(|u| !u.def().mobile() && !wall::is_tooth(u.def()) && turn(u) == round) {
                 if count < STOOD {
                     let at = unit.cell();
                     stood[count] = Stood { number: unit.number() as u16, kind: unit.kind() as u16, at: (at.x as i16, at.y as i16) };

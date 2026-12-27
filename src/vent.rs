@@ -29,6 +29,10 @@ const WIND_STEADY: f32 = knob!("WIND_STEADY", 0.25);
 const REACH: [i32; 2] = EXTRACTOR_REACH;
 /// No plant is begun on a vent with a known armed enemy on the ground this near, in cells.
 const DANGER: i32 = 24;
+/// Another plant is wanted only while the energy store is less full than this.
+const FULL: f32 = 0.8;
+/// Other buildings keep this many cells away from a vent.
+const CLEAR: i32 = 2;
 
 /// How good an energy building is: the energy it gives for what it costs.
 pub fn rate_energy(def: Def) -> f32 {
@@ -44,9 +48,11 @@ pub fn passed_over(def: Def) -> bool {
 /// Whether the plan wants a vent plant (`Want::Vent`): the map is not known to be without vents, a factory stands,
 /// and no vent plant is on its way.
 pub fn wanted(player: Player, memory: &super::Memory, now: u32) -> bool {
-    if !ON || memory.vents == Some(false) || memory.pending(Want::Vent, now) > 0 {
+    // Second tier: nor while it saves its metal.
+    if !ON || memory.vents == Some(false) || memory.pending(Want::Vent, now) > 0 || tier::saving() {
         return false;
     }
+    let full = player.energy() >= FULL * player.energy_capacity();
     let mut factory = false;
     for unit in player.units() {
         let def = unit.def();
@@ -61,6 +67,9 @@ pub fn wanted(player: Player, memory: &super::Memory, now: u32) -> bool {
             if def.needs_vent() && !left(unit, player) {
                 return false;
             }
+        } else if full && passed_over(def) {
+            // One stands, and there is energy enough: metal is what is short.
+            return false;
         } else {
             factory |= def.is_builder();
         }
@@ -88,16 +97,19 @@ pub fn build(builder: Unit, player: Player, memory: &mut super::Memory, world: &
     }
     let plant = |&kind: &u32| {
         let def = Def::of_kind(kind);
-        !def.mobile() && passed_over(def) && is_energy(def) && affords(def, player)
+        !def.mobile() && passed_over(def) && is_energy(def)
     };
     let rated = |kind: u32| rate(Def::of_kind(kind), kind, Want::Vent, player, world);
     let Some(kind) = builder.def().builds().filter(plant).max_by(|&a, &b| rated(a).total_cmp(&rated(b))) else { return false };
-    // One that was left unfinished comes before a new one.
+    // One that was left unfinished comes before a new one, whatever a whole one would cost.
     let from = builder.cell();
     let begun = |u: &Unit| u.unfinished() && !u.def().mobile() && u.def().needs_vent() && left(*u, player) && !memory.barred(u.cell(), builder.kind());
     let reached = |u: &Unit| distance(from, u.cell()) <= REACH[1] && terrain::joined(from, u.cell()) && !threatened(player.slot(), u.cell());
     if let Some(plant) = player.units().filter(begun).filter(reached).min_by_key(|u| distance(from, u.cell())) {
         return game::order_help(builder, plant);
+    }
+    if !affords(Def::of_kind(kind), player) {
+        return false;
     }
     // Looked for once in a match, over the whole map: vents neither come nor go.
     if !*memory.vents.get_or_insert_with(any_vent) {
@@ -105,6 +117,9 @@ pub fn build(builder: Unit, player: Player, memory: &mut super::Memory, world: &
     }
     let def = Def::of_kind(kind);
     let Some(at) = REACH.iter().find_map(|&reach| nearest(def, builder, reach, player, memory, now)) else { return false };
+    if danger::Threats::sites(builder, from, distance(from, at), Some(world.home)).across(from, at) {
+        return false;
+    }
     game::order_build(builder, kind, at);
     let (first, size) = claim(at, def);
     let centre = middle(at, def);
@@ -120,6 +135,18 @@ fn any_vent() -> bool {
     (0..size.y).any(|y| {
         let row = game::metal_row(y);
         (0..size.x).any(|x| row.vent(x))
+    })
+}
+
+/// Whether a building at a site would take a vent from a plant: it covers one or stands right by it.
+pub fn spoils(def: Def, at: Cell, memory: &super::Memory) -> bool {
+    if !ON || memory.vents == Some(false) || def.needs_vent() {
+        return false;
+    }
+    let (foot, size) = (def.footprint(), game::map_size());
+    ((at.y - CLEAR).max(0)..(at.y + foot.y + CLEAR).min(size.y)).any(|y| {
+        let row = game::metal_row(y);
+        ((at.x - CLEAR).max(0)..(at.x + foot.x + CLEAR).min(size.x)).any(|x| row.vent(x))
     })
 }
 
@@ -182,10 +209,12 @@ fn covered(at: Cell, foot: Cell, player: Player, memory: &super::Memory, now: u3
         || held().iter().any(|&(first, size)| over(first, size))
 }
 
-/// Whether the player knows of an armed enemy on the ground near a place, or of an enemy tower that reaches it.
+/// Whether the player knows of an armed enemy on the ground near a place, or of an enemy tower that reaches it (not one
+/// that shells the whole map, `danger::SHELLS`: it would keep every vent from being used).
 fn threatened(slot: u32, at: Cell) -> bool {
     sight::enemy(slot).filter(|k| k.def.armed() && !k.def.flies() && k.wary()).any(|k| {
-        let reach = if k.def.mobile() { DANGER } else { DANGER.max(k.def.steady_range() / 16 + 4) };
+        let shells = k.def.steady_range() > danger::SHELLS;
+        let reach = if k.def.mobile() || shells { DANGER } else { DANGER.max(k.def.steady_range() / 16 + 4) };
         distance(k.cell, at) <= reach
     })
 }

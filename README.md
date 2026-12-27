@@ -160,10 +160,11 @@ is, which a refactor is checked by: a build that plays as the one before gives e
 as many won as lost. The knobs that a level sets (`FOG`, `AIR`, `RAID`, `DGUN`, `TOWERS_MOST`, `STRIKE`) change the
 level `Hard`, and the other levels where those do not set them.
 
-**On without having been measured.** The rules of issues 16 to 24 (2026-12-26) were turned on together, by their logic alone:
+**On without having been measured.** The rules of issues 16 to 24 and those of the constructors' safety and cover
+(2026-12-26) were turned on together, by their logic alone:
 no match has been played with them. Each can be left out by setting its knob to 0: `VENT_SECONDS`, `ENERGY_COUNTS` and
-`WORK_COUNTS`, `WIND_STEADY`, `ENERGY_TO_METAL` and `HEAVY_USE`, `BUILDINGS_FIRST` (with `GUARD_FACTORY`), `COMMANDER_DANGER`, `WALL`,
-`REBUILD_FRONT` and `TEETH`.
+`WORK_COUNTS`, `WIND_STEADY`, `ENERGY_TO_METAL` and `HEAVY_USE`, `BUILDINGS_FIRST` (with `GUARD_FACTORY`), `COMMANDER_DANGER`, `CREW_DANGER`,
+`ESCORTS`, `WALL`, `REBUILD_FRONT` and `TEETH`.
 
 **Looking inside.** A build with one of these knobs writes to the terminal (`Log`), and plays as one without:
 
@@ -232,7 +233,8 @@ either side and added units work.
   drop (`WIND_STEADY`). Geothermal plants (`src/vent.rs`) are built on the map's vents, which the search round the base does
   not find: once a factory stands and the income pays for one within two minutes (`VENT_SECONDS`), a constructor takes the
   nearest free vent within 160 cells that it can walk to and that no known enemy covers. One left unfinished is finished
-  by the next constructor.
+  by the next constructor. Once one stands, another is wanted only while the energy store is less than 80% full. Other
+  buildings keep off the vents.
 - **What runs on spare energy** (`src/power.rs`). Metal makers, and any other building that can be switched and takes 32
   energy a second or more (`HEAVY_USE`), are switched off while the energy store is low, and while the stored energy is no
   more than twice the stored metal (`ENERGY_TO_METAL`). A metal store bigger than the energy store is judged by how full it
@@ -242,7 +244,8 @@ either side and added units work.
   builds: constructors leave it the factories, and it leaves extractors far from the base to them. From then on it guards a
   factory (`GUARD_FACTORY`), so that its build speed goes into units, and builds again when the base needs a factory, a
   tower, energy or an extractor close by. A constructor with nothing to build or help guards a factory too. Builders begin
-  to guard only when metal and energy can feed them, and stop when either runs out.
+  to guard when the metal store is 30% full (`GUARD_METAL`) or more comes in than goes out, and stop below 15%
+  (`GUARD_LEAST`) or when the energy runs out, so that what the base needs is paid for first.
 - **The commander's safety.** It looks for extractor sites near it only, and goes home when it is hurt (below 60% health),
   an enemy fighting unit is near the base, or the enemy commander is near it. It is home within ten cells of the
   base; with `HOME_RAIDED` (not measured) within that many while it is not hurt and the enemy near it is no commander,
@@ -252,10 +255,19 @@ either side and added units work.
   ground units near it and the towers that reach it would kill it within 600 ticks (`src/danger.rs`, `COMMANDER_DANGER`: three
   Peewees do, two do not). It builds nothing where they are that strong or where a tower reaches, and is stopped on its way
   to such a place, except that mobile units do not keep it from a site within 16 cells of its base. It walks up to an enemy
-  to D-gun it only while unhurt and only where that is safe. The way there is not looked at, only the place.
+  to D-gun it only while unhurt and only where that is safe. A place that it was driven from is left alone for a minute, and
+  one with enemies on the straight way to it is passed over.
+- **Constructors and their cover.** The constructors on land go by the same rule with a limit of their own
+  (`CREW_DANGER`, 900 ticks: one Peewee or Flash is enough), but the player's own fighting units and gun towers within 12
+  cells (`CREW_COVER`) are taken off the enemies' firepower. So a constructor that is covered works on, and one that is
+  not leaves: for the nearest fighting unit or gun tower that is safe and that it gets to before the enemy does, or
+  else home. In turn up to two fighting units near a constructor at work away from the base go with it (`src/escort.rs`,
+  `ESCORTS`; three for a player, `ESCORTS_MOST`) and go for an enemy that comes near it. They are units that wait for the
+  next wave, and leave with it.
 - **Defences** (`src/guard.rs`, `src/wall.rs`). The plan's gun towers go just outside the outermost buildings of the base, on
   the side of the nearest enemy base that the player knows of, and move out as the base grows (`WALL`), to 28 cells from its
-  middle at the most. A tower lost in the base is built again near where it stood once it is quiet there (`REBUILD_FRONT`).
+  middle at the most. A tower lost in the base is built again near where it stood once it is quiet there (`REBUILD_FRONT`),
+  and until then, for two minutes at the most, no other is begun in its stead.
   Where a gun tower was lost, a constructor also builds a short row of dragon's teeth in front of the tower that stands
   there, on the side the raid came from, with gaps that units can pass (`TEETH`, five).
 - **Army** (`src/army.rs`). Fighting units gather in front of the base, leave together as a wave of six (three after two

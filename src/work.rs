@@ -22,7 +22,9 @@ const HOME_WORK: i32 = knob!("HOME_WORK", 40) as i32;
 /// A factory is guarded no farther than this many cells from the middle of the base.
 const GUARD_REACH: i32 = knob!("GUARD_REACH", 48) as i32;
 /// Guarding is begun with this share of the metal store filled, or with more metal and energy coming in than going out.
-const GUARD_METAL: f32 = knob!("GUARD_METAL", 0.2);
+const GUARD_METAL: f32 = knob!("GUARD_METAL", 0.3);
+/// And ended below this share: what the plan asks for a gun tower (`wants`), so that guards take what is to spare.
+const GUARD_LEAST: f32 = knob!("GUARD_LEAST", 0.15);
 /// For how many seconds the player must be fed before builders begin to guard, and starved before they stop.
 const GUARD_AFTER: u32 = knob!("GUARD_AFTER", 3) as u32;
 const GUARD_STOP: u32 = knob!("GUARD_STOP", 5) as u32;
@@ -72,19 +74,19 @@ fn plenty(player: Player) -> bool {
     let energy = player.energy() / player.energy_capacity().max(1.0);
     let stored = player.metal() >= GUARD_METAL * player.metal_capacity() && energy >= 0.5;
     let gaining = player.metal_income() > player.metal_usage() && player.energy_income() > player.energy_usage();
-    let coming = gaining && energy >= 0.25;
+    let coming = gaining && energy >= 0.25 && player.metal() >= GUARD_LEAST * player.metal_capacity();
     stored || coming
 }
 
-/// Whether metal or energy has run out. Well short of `plenty`, so that guarding does not begin and end by turns.
+/// Whether metal or energy runs short. Well short of `plenty`, so that guarding does not begin and end by turns.
 fn starved(player: Player) -> bool {
     let energy = player.energy() < 0.1 * player.energy_capacity() && player.energy_income() < 1.05 * player.energy_usage();
-    let metal = player.metal() < 0.02 * player.metal_capacity() && player.metal_income() < 1.05 * player.metal_usage();
+    let metal = player.metal() < GUARD_LEAST * player.metal_capacity() && player.metal_income() < 1.05 * player.metal_usage();
     energy || metal
 }
 
 /// A constructor on land that the plan gives work: not the commander, a construction ship or one of the second tier.
-fn crew(unit: Unit) -> bool {
+pub fn crew(unit: Unit) -> bool {
     let def = unit.def();
     def.mobile() && is_constructor(def) && !def.is_commander() && !tier::advanced(def) && !sea::afloat(def) && !unit.unfinished()
 }
@@ -106,7 +108,8 @@ pub fn look(player: Player, memory: &mut Memory, buildings: u32, recalled: Optio
     let mut found = Seen { early: buildings < BUILDINGS_FIRST, homebound: false, fed: GUARD && memory.fed, recalled: recalled.is_some() };
     let commander = player.units().find(|u| u.def().is_commander() && !u.unfinished());
     let guards_one = |c: Unit| factory_for(c, player, world).is_some_and(|f| game::can_guard(c, f));
-    found.homebound = found.fed && !found.early && commander.is_some_and(guards_one);
+    // With no constructor left it goes wherever there is work.
+    found.homebound = found.fed && !found.early && commander.is_some_and(guards_one) && player.units().any(crew);
     set(found);
     let commander = commander.filter(|&c| recalled != Some(c) && c.guard().is_some());
     let guards = || player.units().filter(|&u| crew(u) && u.guard().is_some());
@@ -126,31 +129,37 @@ pub fn look(player: Player, memory: &mut Memory, buildings: u32, recalled: Optio
 }
 
 /// Whether the commander, whose job is to guard, leaves a want to the constructors: what is not built at the base.
-pub fn refuses(builder: Unit, want: Want, player: Player, memory: &super::Memory) -> bool {
+pub fn refuses(builder: Unit, want: Want, memory: &super::Memory) -> bool {
     let away = matches!(want, Want::Post | Want::Storage | Want::OtherTower) || (want == Want::Maker && !memory.barren);
-    away && seen().homebound && builder.def().is_commander() && player.units().any(crew)
+    away && homebound(builder)
 }
 
-/// Whether a builder leaves what it was about to order at a site to another. Only the commander leaves extractors and
-/// only constructors leave factories, so that no want is left by both.
-pub fn leaves(builder: Unit, want: Want, kind: u32, at: Cell, player: Player, memory: &super::Memory, world: &World) -> bool {
+/// Whether the commander leaves an extractor's site to a constructor: one far from the base that a constructor can get
+/// to, any while the commander guards, and early on one that is idle or, unless the commander has nothing else to do
+/// (`spare`), nearer to it. Its search passes such a site over and goes on to the next.
+pub fn left_to_crew(builder: Unit, at: Cell, spare: bool, memory: &super::Memory) -> bool {
     let found = seen();
-    let commander = builder.def().is_commander();
-    match want {
-        // An extractor far from the base, where a constructor can take it: while the commander guards any that can
-        // get there, and early on one that is idle or nearer to it.
-        Want::Extractor if commander && (found.homebound || found.early) && distance(at, world.home) > HOME_WORK => player.units().any(|u| {
-            let can = crew(u) && distance(u.cell(), at) <= EXTRACTOR_REACH[1] && terrain::joined(u.cell(), at) && !memory.barred(at, u.kind());
-            can && (found.homebound || u.free() || u.guard().is_some() || distance(u.cell(), at) < distance(builder.cell(), at))
-        }),
-        // Early on a factory is the commander's, while it is about to be free for it.
-        Want::Factory if !commander && found.early && !found.recalled => {
-            // Danger: a place that the commander keeps away from is not left to it.
-            let safe = |u: Unit| !danger::Threats::sites(u, at, 0, Some(world.home)).bars(at);
-            player.units().any(|u| u.def().is_commander() && at_hand(u, kind, player, world) && safe(u))
-        }
-        _ => false,
+    let Some(home) = memory.anchor else { return false };
+    if !(found.homebound || found.early) || !builder.def().is_commander() || distance(at, home) <= HOME_WORK {
+        return false;
     }
+    Player::of_slot(builder.owner()).units().any(|u| {
+        let can = crew(u) && distance(u.cell(), at) <= EXTRACTOR_REACH[1] && terrain::joined(u.cell(), at) && !memory.barred(at, u.kind());
+        can && (found.homebound || u.free() || u.guard().is_some() || (!spare && distance(u.cell(), at) < distance(builder.cell(), at)))
+    })
+}
+
+/// Whether a constructor leaves the factory it was about to order to the commander: early on, while that is about to be
+/// free for it. Only the commander leaves extractors and only constructors leave factories, so that no want is left by
+/// both.
+pub fn leaves(builder: Unit, want: Want, kind: u32, at: Cell, player: Player, world: &World) -> bool {
+    let found = seen();
+    if want != Want::Factory || builder.def().is_commander() || !found.early || found.recalled {
+        return false;
+    }
+    // Danger: a place that the commander keeps away from is not left to it.
+    let safe = |u: Unit| !danger::Threats::sites(u, at, 0, Some(world.home)).bars(at);
+    player.units().any(|u| u.def().is_commander() && at_hand(u, kind, player, world) && safe(u))
 }
 
 /// Whether the commander can build a type and is soon free to: at the base, with no nearer constructor that the plan
@@ -180,24 +189,24 @@ pub fn homebound(builder: Unit) -> bool {
 fn factory_for(builder: Unit, player: Player, world: &World) -> Option<Unit> {
     let commander = builder.def().is_commander();
     // The commander is not sent where `recall_commander` would call it back from: it would walk to and fro.
-    if commander && crate::air::raided(builder) {
+    if commander && (builder.health_percent() < COMMANDER_HURT || crate::air::raided(builder)) {
         return None;
     }
-    let hurt = commander && builder.health_percent() < COMMANDER_HURT;
     let near = |enemy: Unit, at: Cell| distance(crate::sight::cell(builder.owner(), enemy), at) <= COMMANDER_THREAT;
     let threatened = |at: Cell| [world.intruder, world.commander].into_iter().flatten().any(|enemy| near(enemy, at));
-    // Danger: nor where the plan would keep it from building (none of this for a constructor).
+    // Danger: nor any builder where the plan would keep it from building.
     let threats = danger::Threats::sites(builder, world.home, GUARD_REACH, Some(world.home));
     let fits = |u: &Unit| {
         let (def, at) = (u.def(), u.cell());
         !def.mobile()
             && !def.needs_water()
             && !u.unfinished()
-            && distance(at, world.home) <= if hurt { HOME_NEAR } else { GUARD_REACH }
+            && distance(at, world.home) <= GUARD_REACH
             && terrain::joined(world.home, at)
             && def.builds().any(|k| is_wanted_fighter(Def::of_kind(k), world))
-            && !(commander && threatened(at))
+            && !(commander && (threatened(at) || crate::air::raided_at(builder.owner(), at)))
             && !threats.bars(at)
+            && !threats.across(builder.cell(), at)
     };
     let advanced = |u: Unit| u.def().builds().any(|k| tier::advanced(Def::of_kind(k)));
     player.units().filter(fits).min_by_key(|&u| (advanced(u), u.idle(), distance(builder.cell(), u.cell())))

@@ -590,8 +590,13 @@ const RAID: i32 = 40;
 /// it was last seen. The commander sees less far than a bomber begins its run from, so it knows of a bomber by its
 /// first run, and stays home while the runs go on.
 pub fn raided(commander: Unit) -> bool {
-    let near = |k: &sight::Known| k.def.flies() && k.def.armed() && !k.unfinished && k.fresh() && distance(k.cell, commander.cell()) <= RAID;
-    AA > 0.0 && seen().most > 0 && sight::enemy(commander.owner()).any(|k| near(&k))
+    raided_at(commander.owner(), commander.cell())
+}
+
+/// The same for a place that the commander is to go to.
+pub fn raided_at(slot: u32, at: Cell) -> bool {
+    let near = |k: &sight::Known| k.def.flies() && k.def.armed() && !k.unfinished && k.fresh() && distance(k.cell, at) <= RAID;
+    AA > 0.0 && seen().most > 0 && sight::enemy(slot).any(|k| near(&k))
 }
 
 /// The most places with an anti-air tower that are looked at.

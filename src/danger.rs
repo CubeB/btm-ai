@@ -5,6 +5,10 @@
 //! against the commander's health. It counts the armed mobile ground units near the place and the towers whose weapon
 //! reaches it. The enemy commander and aircraft keep their own rules (`recall_commander`, `air::raided`). The commander
 //! is not kept at home: it was tried and lost (README), so only real danger counts.
+//!
+//! The constructors on land go by the same measure with a limit of their own (`CREW`), and for them the player's own guns
+//! near the place are taken off the enemies': one that fighting units or towers cover works on, and one that is not goes
+//! to the nearest of them, or home (`crew`). The fighting units that go with them are `escort.rs`'s.
 
 use super::*;
 use crate::sight;
@@ -20,17 +24,26 @@ const SITES_SAFE: bool = TICKS > 0 && knob!("DANGER_SITES", 1) != 0.0;
 /// Whether the commander walks to an enemy to fire its D-gun only while it is not hurt and the place it would stop at
 /// is safe.
 const HUNT_SAFE: bool = TICKS > 0 && knob!("HUNT_SAFE", 1) != 0.0;
+/// The same for a constructor on land, which cannot fight back (0: constructors do not mind enemies). With the 700 to
+/// 870 health they have, any one fighting unit is danger, and a Flea or an anti-air unit is not.
+const CREW: u32 = knob!("CREW_DANGER", 900) as u32;
+/// An own gun this near a place, in cells, covers it; a tower that outranges that, from as far as it shoots.
+const COVER: i32 = knob!("CREW_COVER", 12) as i32;
+/// For how many seconds a place that a builder was driven from is not chosen for its type again.
+const AVOID: u32 = 60;
+/// The steps, in cells, in which the straight way to a place is looked at.
+const STRIDE: i32 = 6;
 /// A mobile unit this near a place, in cells, can hit it soon; one that outranges that, from as far as it shoots.
 const NEAR: i32 = knob!("DANGER_NEAR", 20) as i32;
 /// The commander this near the middle of the base, in cells, is at home: it is not sent home for this danger, mobile
 /// units do not keep it from a site here (there is nowhere safer to go, and it has the base to build), and nor does a
 /// tower that reaches the middle of the base too.
-const BASE: i32 = knob!("DANGER_BASE", 16) as i32;
+pub const BASE: i32 = knob!("DANGER_BASE", 16) as i32;
 /// The cells beyond a weapon's reach that count as in it.
 const MARGIN: i32 = 4;
 /// A weapon that reaches farther than this, in world units, shells the whole map (a long-range cannon, a missile silo
 /// and what stops its missiles): keeping out of its reach saves nothing.
-const SHELLS: i32 = 2000;
+pub const SHELLS: i32 = 2000;
 /// An order in hand is withdrawn only for a place this many cells inside what keeps a new one from being given, so
 /// that the commander is not stopped and then sent to the same site again: more than two searches can differ by in
 /// where they take enemies counted as one to be.
@@ -45,6 +58,7 @@ struct Spot {
     y: i16,
     reach: i16,
     tower: bool,
+    /// Its firepower; for the player's own guns, less than nothing.
     fire: f32,
 }
 
@@ -63,25 +77,38 @@ pub struct Threats {
     spots: [Spot; SPOTS],
     count: usize,
     health: f32,
+    ticks: f32,
     home: Option<Cell>,
+}
+
+/// Within how many ticks enemies must be able to kill a builder for it to mind them (0: it does not).
+fn minds(builder: Unit) -> u32 {
+    if builder.def().is_commander() {
+        TICKS
+    } else if CREW > 0 && work::crew(builder) && !builder.def().flies() {
+        CREW
+    } else {
+        0
+    }
 }
 
 impl Threats {
     /// The enemies that reach a place within `far` cells of `around`: the towers first, then the mobile units near the
     /// commander, then the rest, so that what is left out of a full table matters least.
-    fn gather(commander: Unit, around: Cell, far: i32, home: Option<Cell>) -> Threats {
-        let mut t = Threats { spots: [NO_SPOT; SPOTS], count: 0, health: commander.health() as f32, home };
+    fn gather(builder: Unit, around: Cell, far: i32, home: Option<Cell>) -> Threats {
+        let mut t = Threats { spots: [NO_SPOT; SPOTS], count: 0, health: builder.health() as f32, ticks: minds(builder) as f32, home };
+        let commands = builder.def().is_commander();
         for round in 0..3 {
-            for k in sight::enemy(commander.owner()) {
+            for k in sight::enemy(builder.owner()) {
                 let def = k.def;
                 if def.mobile() != (round > 0) || k.unfinished || !def.armed() || def.flies() {
                     continue;
                 }
                 let range = def.steady_range();
                 let reach = if def.mobile() {
-                    // The enemy commander has its own rule.
-                    let near = distance(k.cell, commander.cell()) <= 2 * NEAR;
-                    if def.is_commander() || !k.fresh() || near != (round == 1) {
+                    // The enemy commander has its own rule, for the player's commander.
+                    let near = distance(k.cell, builder.cell()) <= 2 * NEAR;
+                    if (commands && def.is_commander()) || !k.fresh() || near != (round == 1) {
                         continue;
                     }
                     NEAR.max(range.min(SHELLS) / 16 + MARGIN)
@@ -97,20 +124,32 @@ impl Threats {
                 }
             }
         }
+        // Whoever covers a constructor. With no enemy near there is nothing to cover it from.
+        if !commands && t.count > 0 {
+            for unit in Player::of_slot(builder.owner()).units() {
+                let def = unit.def();
+                if covers(unit) {
+                    let reach = if def.mobile() { COVER } else { COVER.max(def.steady_range().min(SHELLS) / 16) };
+                    if distance(unit.cell(), around) <= far + reach {
+                        t.add(Spot { x: unit.cell().x as i16, y: unit.cell().y as i16, reach: reach as i16, tower: false, fire: -def.steady_firepower() });
+                    }
+                }
+            }
+        }
         t
     }
 
-    /// The enemies that bear on a search for a building site: none for a builder that is no commander.
+    /// The enemies that bear on a search for a building site: none for a builder that minds none.
     pub fn sites(builder: Unit, around: Cell, far: i32, home: Option<Cell>) -> Threats {
-        if SITES_SAFE && builder.def().is_commander() {
+        if minds(builder) > 0 && (SITES_SAFE || !builder.def().is_commander()) {
             Threats::gather(builder, around, far, home)
         } else {
-            Threats { spots: [NO_SPOT; SPOTS], count: 0, health: 0.0, home }
+            Threats { spots: [NO_SPOT; SPOTS], count: 0, health: 0.0, ticks: 0.0, home }
         }
     }
 
     fn add(&mut self, spot: Spot) {
-        let close = |s: &Spot| s.tower == spot.tower && distance(Cell { x: s.x as i32, y: s.y as i32 }, Cell { x: spot.x as i32, y: spot.y as i32 }) <= TOGETHER;
+        let close = |s: &Spot| s.tower == spot.tower && (s.fire < 0.0) == (spot.fire < 0.0) && distance(Cell { x: s.x as i32, y: s.y as i32 }, Cell { x: spot.x as i32, y: spot.y as i32 }) <= TOGETHER;
         if let Some(s) = self.spots.iter_mut().take(self.count).find(|s| close(s)) {
             s.fire += spot.fire;
             s.reach = s.reach.max(spot.reach);
@@ -121,11 +160,12 @@ impl Threats {
     }
 
     fn deadly(&self, fire: f32) -> bool {
-        fire > 0.0 && fire * TICKS as f32 >= self.health
+        fire > 0.0 && fire * self.ticks >= self.health
     }
 
+    /// The firepower at a place, the enemies' less the player's own. With `slack` both are taken in the builder's favour.
     fn fire(&self, at: Cell, slack: i32) -> f32 {
-        self.spots.iter().take(self.count).filter(|s| s.reaches(at, slack)).map(|s| s.fire).sum()
+        self.spots.iter().take(self.count).filter(|s| s.reaches(at, if s.fire < 0.0 { -slack } else { slack })).map(|s| s.fire).sum()
     }
 
     fn towered(&self, at: Cell) -> bool {
@@ -146,6 +186,32 @@ impl Threats {
             Some(home) => self.spots.iter().take(self.count).any(|s| s.tower && s.reaches(at, slack) && !s.reaches(home, 0)),
             None => self.spots.iter().take(self.count).any(|s| s.tower && s.reaches(at, slack)) || self.deadly(self.fire(at, slack)),
         }
+    }
+
+    /// Whether the straight way from one place to another leads through danger: a builder sent that way turns back. The
+    /// way within the base does not count, as in `here`.
+    pub fn across(&self, from: Cell, to: Cell) -> bool {
+        if self.count == 0 {
+            return false;
+        }
+        let (dx, dy) = (to.x - from.x, to.y - from.y);
+        let steps = (dx.abs().max(dy.abs()) / STRIDE).max(1);
+        (1..=steps).any(|i| {
+            let at = Cell { x: from.x + (dx * i).checked_div(steps).unwrap_or(0), y: from.y + (dy * i).checked_div(steps).unwrap_or(0) };
+            self.home.is_none_or(|home| distance(at, home) > BASE) && self.deadly(self.fire(at, 0))
+        })
+    }
+
+    /// Whether a builder at one place gets to another before any of the enemies near it does.
+    fn first_to(&self, from: Cell, to: Cell) -> bool {
+        let walk = distance(from, to);
+        self.spots.iter().take(self.count).filter(|s| s.fire > 0.0).all(|s| distance(Cell { x: s.x as i32, y: s.y as i32 }, to) >= walk)
+    }
+
+    /// The nearest enemy to a place.
+    fn nearest(&self, at: Cell) -> Option<Cell> {
+        let enemies = self.spots.iter().take(self.count).filter(|s| s.fire > 0.0).map(|s| Cell { x: s.x as i32, y: s.y as i32 });
+        enemies.min_by_key(|&c| distance(c, at))
     }
 
     /// Whether the commander may walk to an enemy at `to` (whole world units) to fire at it from `range`: it is not
@@ -170,25 +236,33 @@ impl Threats {
 /// The enemies that bear on the commander's walk to an enemy, within `far` world units of it.
 pub fn around(commander: Unit, far: i32) -> Threats {
     let (at, far) = (commander.cell(), far / 16);
-    if HUNT_SAFE { Threats::gather(commander, at, far, None) } else { Threats { spots: [NO_SPOT; SPOTS], count: 0, health: 0.0, home: None } }
+    if HUNT_SAFE { Threats::gather(commander, at, far, None) } else { Threats { spots: [NO_SPOT; SPOTS], count: 0, health: 0.0, ticks: 0.0, home: None } }
 }
 
-/// Whether the commander is away from the base and in danger where it stands, and so to be sent home.
-pub fn here(commander: Unit, home: Cell) -> bool {
-    let at = commander.cell();
-    if TICKS == 0 || distance(at, home) <= BASE {
-        return false;
+/// Whether an own unit covers what is near it: one that is finished, on the ground and fires at the ground.
+fn covers(unit: Unit) -> bool {
+    let def = unit.def();
+    !unit.unfinished() && !def.flies() && def.anti_air().is_none() && def.steady_firepower() > 0.0
+}
+
+/// Whether a builder is away from the base and in danger where it stands, and so to be sent home.
+pub fn here(builder: Unit, home: Cell) -> bool {
+    danger_at(builder, home).is_some()
+}
+
+/// What threatens a builder where it stands, if that is danger and it is away from the base.
+fn danger_at(builder: Unit, home: Cell) -> Option<Threats> {
+    let at = builder.cell();
+    if minds(builder) == 0 || distance(at, home) <= BASE {
+        return None;
     }
-    let threats = Threats::gather(commander, at, 0, Some(home));
-    threats.deadly(threats.fire(at, 0))
+    let threats = Threats::gather(builder, at, 0, Some(home));
+    threats.deadly(threats.fire(at, 0)).then_some(threats)
 }
 
-/// Stops the commander on its way to build, or to help, at a place that has become dangerous (`Threats::bars`): it
+/// Stops a builder on its way to build, or to help, at a place that has become dangerous (`Threats::bars`): it
 /// takes other work at the next pass, and the same search passes the place over. Whether it was stopped.
 pub fn stop(commander: Unit, home: Cell) -> bool {
-    if !SITES_SAFE {
-        return false;
-    }
     let walking = |o: &game::Order| (o.kind() == game::ORDER_BUILD || o.kind() == game::ORDER_HELP) && o.state() <= 1;
     let Some(order) = commander.order().filter(walking) else { return false };
     let at = order.target().filter(|_| order.kind() == game::ORDER_HELP).map_or(order.cell(), Unit::cell);
@@ -197,4 +271,56 @@ pub fn stop(commander: Unit, home: Cell) -> bool {
         game::order_halt(commander);
     }
     halt
+}
+
+/// Has the constructors on land mind the enemies, before the plan gives work: one in danger where it stands leaves for
+/// where it is safe (`refuge`), and the place it was at or on its way to is left alone for a while (`AVOID`), or it
+/// would be sent back at once; one whose site has become dangerous is stopped.
+pub fn crew(player: Player, memory: &mut super::Memory, world: &World, now: u32) {
+    if CREW == 0 {
+        return;
+    }
+    for unit in player.units().filter(|&u| work::crew(u) && !u.def().flies()) {
+        // One that is leaving is left to it. One that found no way is sent again, but not at each pass.
+        let stranded = unit.stranded();
+        if (unit.going_to().is_some() && !stranded) || (stranded && (now / 30) % 5 != 0) {
+            continue;
+        }
+        if let Some(threats) = danger_at(unit, world.home) {
+            memory.avoid(unit, world.home, now);
+            game::order_move(unit, crate::army::world_pos(refuge(unit, &threats, player, world)));
+        } else {
+            stop(unit, world.home);
+        }
+    }
+}
+
+/// Where a constructor in danger goes: to the nearest of the player's fighting units and gun towers that is nearer than
+/// home, is not itself in danger and that it gets to before the enemy does, else home, and with the enemy on the way
+/// there, away from the enemy.
+fn refuge(unit: Unit, near: &Threats, player: Player, world: &World) -> Cell {
+    let (at, home) = (unit.cell(), world.home);
+    let far = distance(at, home);
+    // The enemies and the guns on the way, not only those here.
+    let threats = Threats::gather(unit, at, far, Some(home));
+    let safe = |u: &Unit| {
+        let to = u.cell();
+        let fights = !u.def().mobile() || (crate::army::is_fighter(u.def()) && !crate::raid::holds(player.slot(), *u));
+        fights && covers(*u) && distance(at, to) < far && terrain::joined(at, to) && !threats.deadly(threats.fire(to, 0)) && threats.first_to(at, to)
+    };
+    if let Some(friend) = player.units().filter(safe).min_by_key(|u| distance(at, u.cell())) {
+        // Beside it, on the side towards home, and not on the ground it stands on.
+        let to = friend.cell();
+        let beside = Cell { x: to.x + 3 * (home.x - to.x).signum(), y: to.y + 3 * (home.y - to.y).signum() };
+        return if terrain::joined(at, beside) { beside } else { to };
+    }
+    if threats.first_to(at, home) {
+        return home;
+    }
+    near.nearest(at).and_then(|enemy| flee_to(unit, enemy, home)).unwrap_or(home)
+}
+
+/// Until which second of the match a place that a builder was driven from at `now` is left alone.
+pub fn avoided_until(now: u32) -> u16 {
+    (now / 30 + AVOID).clamp(1, u16::MAX as u32) as u16
 }

@@ -694,7 +694,7 @@ pub fn produce(factory: Unit, player: Player) -> Option<Option<Offer>> {
                     extractor = Some(made);
                 }
             }
-            if extractor.is_some_and(|e| extractor_site_within(e, factory, DEPOSITS, true, None, game::ticks()).0.is_some()) {
+            if extractor.is_some_and(|e| extractor_site_within(e, factory, DEPOSITS, true, false, None, game::ticks()).0.is_some()) {
                 s.builders += 1;
                 return Some(Some(ship));
             }
