@@ -1141,6 +1141,11 @@ pub fn best_of(factory: Unit, test: impl Fn(Def) -> bool, rating: impl Fn(&Offer
     pick.map(|(offer, _)| offer)
 }
 
+/// Whether the player is changing to the second tier (`tier::changing`).
+pub fn changing() -> bool {
+    tier::changing()
+}
+
 /// What one of a factory's offers is worth: its type, and the marks a rolled unit has.
 fn worth_of(offer: &Offer, def: Def, factory: Def) -> f32 {
     worth(def) * offer.better(factory)
