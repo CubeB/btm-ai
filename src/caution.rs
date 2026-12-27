@@ -23,7 +23,7 @@ pub const ON: bool = knob!("CAUTION", 1) != 0.0;
 const KEEP_OFF: i32 = knob!("KEEP_OFF", 32) as i32;
 const BEYOND: i32 = 6;
 /// The cells from its start that the commander goes at the most.
-const ROAM: i32 = knob!("ROAM", 64) as i32;
+const ROAM: i32 = knob!("ROAM", 128) as i32;
 /// Within this many cells of its start no enemy building keeps the commander off.
 const AT_HOME: i32 = knob!("AT_HOME", 20) as i32;
 /// The two halves apart: what the plan is refused as it chooses (`CAUTION_PLAN`), and the look at the orders at the end
@@ -64,6 +64,9 @@ fn unlooked(slot: u32) -> impl Iterator<Item = Cell> {
     game::start_positions()
         .take(if GUESS && fog() { 32 } else { 0 })
         .filter(move |&at| span(at, home) > AT_HOME + KEEP_OFF && sight::seen_ago(slot, at, now).is_none() && !ours(at))
+        // The farthest of them alone: a map has ten starts, and a game may have one enemy.
+        .max_by_key(move |&at| span(at, home))
+        .into_iter()
 }
 
 /// How near the straight way from `a` to `b` comes to `p`.
