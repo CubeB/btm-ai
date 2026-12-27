@@ -46,11 +46,23 @@ btm's error stream, which btm-lobby keeps in a file for each match. `python matc
 table for each player and the AI's weak spots. It reads the game and what the AI keeps, and changes neither.
 
 **Limited sight.** Every level but `All-seeing` knows of the enemy only what its own units, radars and memory tell it
-(`src/sight.rs`), and scouts (`src/scout.rs`): one or two cheap fast ground units and then scout planes, to the start
-positions the map names (not who began where), then to the squares not seen for longest, the enemy's buildings first.
-The knobs `SCOUT*`, `AIR_SCOUTS` and `FOG_MARCH` are first guesses; none of this has been measured. Where this file says
-below that `FOG` is off or names the level `Fair`, it is of the build before. What it still knows beyond a person: a
-remembered unit's death, at once; sight is a circle, with no hills and no jamming.
+(`src/sight.rs`), and scouts (`src/scout.rs`): one cheap fast ground unit (the first thing a vehicle plant makes) and one
+scout plane, one more of each against several enemies, to the start positions the map names (not who began where), then
+to the squares not seen for longest, the enemy's buildings first. What it still knows beyond a person: a remembered
+unit's death, at once; sight is a circle, with no hills and no jamming.
+
+Measured with `quick.py` (32 matches of 15 minutes, 8 maps, Hard):
+
+- The first scout is out at minute 1.3 and the enemy base known at 4.3. (In 1.4 no ground scout was ever built: a
+  type's speed is a 16.16 number and was read as a float.)
+- Against 1.3 on `Fair`, the same limits, it is even (lead 0.47 against 0.53, within noise), with 1.0 waves a match
+  against none. Against 1.3 on `Hard`, which sees everything, it is behind.
+- Against itself on `All-seeing` it is behind: lead 0.40 against 0.60, a little over half the metal income, 0.5 waves
+  against 1.7. That is the price of not knowing, not yet won back.
+- Left out, no gain: two scouts of each kind replaced after 45 s (worse: lead 0.35 against 0.38, waves 0.31 against
+  0.47); a target's cover by known towers counting against it; taking an unseen enemy to be as big as oneself; raiders
+  looking for targets while scouts are out.
+- On Seven Islands with four players, one of the four had found nobody after 15 minutes.
 
 ## Building it
 

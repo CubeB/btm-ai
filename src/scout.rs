@@ -18,17 +18,19 @@ use crate::roulette::Offer;
 use crate::{plan, sight, terrain};
 
 const ON: bool = knob!("SCOUT", 1) != 0.0;
-/// The ground scouts and the scout planes a player keeps, once it has some size (one of each before).
-const GROUND: u32 = knob!("SCOUTS", 2) as u32;
-const AIR: u32 = knob!("AIR_SCOUTS", 2) as u32;
+/// The ground scouts and the scout planes a player keeps (one more of each against several enemies). Two of each, the
+/// ground one made again after 45 seconds, did worse: scouts die, and each is metal.
+const GROUND: u32 = knob!("SCOUTS", 1) as u32;
+const AIR: u32 = knob!("AIR_SCOUTS", 1) as u32;
 /// A lost scout is made again no sooner than this many ticks after the last was.
-const EVERY_GROUND: u32 = knob!("SCOUT_EVERY", 1350) as u32;
+const EVERY_GROUND: u32 = knob!("SCOUT_EVERY", 2700) as u32;
 const EVERY_AIR: u32 = knob!("AIR_SCOUT_EVERY", 2700) as u32;
 /// What a scout may cost in metal, and how fast one on the ground must be, in world units a tick.
 const COST_MOST: f32 = knob!("SCOUT_COST", 80);
 const SPEED_LEAST: f32 = knob!("SCOUT_SPEED", 2.4);
-/// The constructors a player has before its first scout.
-const AFTER: u32 = knob!("SCOUT_AFTER", 1) as u32;
+/// The constructors a player has before its first scout: none, so that the first thing its first factory makes looks
+/// (with one, the first scout was out at minute 3.2 and the base known at 5.7; with none, at 1.3 and 4.3).
+const AFTER: u32 = knob!("SCOUT_AFTER", 0) as u32;
 /// From this tick on, or where the land is split, the player keeps its second scout plane.
 const LATE: u32 = 18000;
 /// A ground scout that has come no nearer its place for this long, in ticks, is given another.
