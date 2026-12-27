@@ -244,7 +244,9 @@ fn dgun(slot: u32, world: &World, f: &Field) {
         return;
     }
     let mut best: Option<(f32, Unit)> = None;
-    for foe in f.foes().filter(|foe| !foe.commander && (level().dgun < 2 || foe.armed) && within(at, foe.pos, reach)) {
+    // Out of the D-gun's reach it walks up only where it may go (`caution`).
+    let open = |foe: &Foe| within(at, foe.pos, range + MARGIN) || crate::caution::allowed(commander, foe.unit.cell());
+    for foe in f.foes().filter(|foe| !foe.commander && (level().dgun < 2 || foe.armed) && within(at, foe.pos, reach) && open(foe)) {
         let group: f32 = f.foes().filter(|o| o.armed && within(o.pos, foe.pos, GROUP)).map(|o| o.firepower).sum();
         if group > 0.0 && best.is_none_or(|(b, _)| group > b) {
             best = Some((group, foe.unit));
