@@ -63,7 +63,7 @@ const SAVE_MOST: f32 = 0.8;
 /// making units while a building of the second is being built, and waves wait less long meanwhile. While the player's
 /// chance is below `PRESS_CHANCE` its army is behind: then no builder of the first tier helps with that building, which
 /// caps the metal it takes, and the second tier saves up for nothing at the factories' cost.
-const PRESS: bool = knob!("TIER2_PRESS", 1) != 0.0;
+const PRESS: bool = knob!("TIER2_PRESS", 0) != 0.0;
 const PRESS_CHANCE: f32 = knob!("TIER2_PRESS_CHANCE", 0.5);
 const SPARE: bool = knob!("TIER2_SPARE", 0) != 0.0;
 /// Against heavy aircraft (`air::heavy`) the second tier is begun from this much metal a second: its flak is the
