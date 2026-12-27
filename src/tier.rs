@@ -20,7 +20,14 @@ use crate::game::{self, Cell, Def, Player, Unit};
 use crate::knob::knob;
 
 /// Whether the player builds the second tier.
-pub const ON: bool = knob!("TIER2", 0) != 0.0;
+pub const ON: bool = knob!("TIER2", 1) != 0.0;
+/// The first tier has stopped gaining when the metal coming in has not risen by a tenth for this many ticks (0: never
+/// judged so). The second tier is then begun from `STALL_INCOME` metal a second and `STALL_EXTRACTORS` extractors,
+/// after `STALL_AFTER` ticks: a game that has come to a standstill is what the second tier is for.
+const STALL_TICKS: u32 = knob!("TIER2_STALL", 5400) as u32;
+const STALL_INCOME: f32 = knob!("TIER2_STALL_INCOME", 7);
+const STALL_EXTRACTORS: u32 = knob!("TIER2_STALL_EXTRACTORS", 5) as u32;
+const STALL_AFTER: u32 = knob!("TIER2_STALL_AFTER", 21600) as u32;
 /// Whether the advanced factory makes fighting units while no constructor is wanted of it (once its constructor
 /// stands, or while one would not be begun), as any factory does. Without it
 /// the factory makes its one constructor and then stands idle, and the metal the better extractors give has
@@ -35,7 +42,7 @@ const PAYBACK: f32 = knob!("TIER2_PAYBACK", 0);
 /// that eight extractors give, the second tier lost nine matches of twelve: its factory and constructor are a
 /// quarter of all the metal such a player makes in twenty minutes.
 const EXTRACTORS: u32 = knob!("TIER2_EXTRACTORS", 8) as u32;
-const INCOME: f32 = knob!("TIER2_INCOME", 16);
+const INCOME: f32 = knob!("TIER2_INCOME", 12);
 const FIGHTERS: u32 = knob!("TIER2_FIGHTERS", 3) as u32;
 /// The second tier is begun only with this chance of winning or better, by the metal of the two sides' units
 /// (`World::chance`; 0: whatever the chance).
@@ -45,7 +52,7 @@ const CALM: u32 = knob!("TIER2_CALM", 30) as u32;
 /// The share of the metal made that is the second tier's, while it saves for a thing or builds one: the factories
 /// leave that much to it, and when it has had more, nothing new of it is begun until the rest of the plan has caught
 /// up (1: the factories make nothing while it saves or builds, and it never rests).
-const SHARE: f32 = knob!("TIER2_SHARE", 0.6);
+const SHARE: f32 = knob!("TIER2_SHARE", 0.7);
 /// How much of a thing's cost lies in the store before it is begun (0: it is begun at once and paid for as the metal
 /// comes in), and the most that is saved, as a share of what the store holds. While it saves, the factories start no
 /// unit that the store does not hold the second tier's share for.
@@ -101,6 +108,9 @@ pub struct Memory {
     project_last: f32,
     /// The metal a second coming in, as a mean, all the metal made so far, and what was made since the last pass.
     income: f32,
+    /// The most that has come in, by steps of a tenth, and when the last step was (`STALL_TICKS`).
+    peak: f32,
+    peak_at: u32,
     made: f32,
     newly: f32,
     /// Where the advanced constructor stood at the last pass, and since when it has stood there on its way.
@@ -121,6 +131,8 @@ pub const NO_MEMORY: Memory = Memory {
     project: 0,
     project_last: 0.0,
     income: 0.0,
+    peak: 0.0,
+    peak_at: 0,
     made: 0.0,
     newly: 0.0,
     stood_at: Cell { x: 0, y: 0 },
@@ -257,7 +269,11 @@ pub fn look(player: Player, memory: &mut super::Memory, world: &World, now: u32)
     memory.tier.newly = made - memory.tier.made;
     memory.tier.made = made;
     memory.tier.income += (memory.tier.newly - memory.tier.income) / INCOME_PASSES;
-    let broken = memory.tier.income < 0.5 * INCOME;
+    if memory.tier.income > 1.1 * memory.tier.peak {
+        (memory.tier.peak, memory.tier.peak_at) = (memory.tier.income, now);
+    }
+    // What is being built is given up with less than half of the income it was begun at.
+    let broken = memory.tier.income < 0.5 * if STALL_TICKS > 0 { STALL_INCOME.min(INCOME) } else { INCOME };
     // What the last pass was saving for still stands, for the plan's wants, until this pass has looked again.
     let saving = memory.tier.credit.min(memory.tier.saving).max(0.0);
     let mut found = Seen { calm: now.wrapping_sub(memory.tier.troubled) >= 30 * CALM, quiet: world.intruder.is_none(), broken, saving, ..NOTHING };
@@ -323,7 +339,10 @@ pub fn no_deposit(builder: Unit, memory: &mut super::Memory, now: u32) {
 /// Whether the first tier is running and the player is left alone: the time to begin the second.
 fn ready(memory: &super::Memory, c: &Census, world: &World, now: u32) -> bool {
     let no_deposit = memory.tier.no_deposit.is_some_and(|tick| now.wrapping_sub(tick) < NO_DEPOSIT_TICKS);
-    let running = (c.extractors >= EXTRACTORS || no_deposit) && memory.tier.income >= INCOME && c.factories > 0 && c.fighters >= FIGHTERS;
+    let plenty = (c.extractors >= EXTRACTORS || no_deposit) && memory.tier.income >= INCOME;
+    let stalled = STALL_TICKS > 0 && now >= STALL_AFTER && now.wrapping_sub(memory.tier.peak_at) >= STALL_TICKS;
+    let stalled = stalled && (c.extractors >= STALL_EXTRACTORS || no_deposit) && memory.tier.income >= STALL_INCOME;
+    let running = (plenty || stalled) && c.factories > 0 && c.fighters >= FIGHTERS;
     running && seen().calm && world.chance >= AHEAD
 }
 
