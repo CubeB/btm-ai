@@ -59,6 +59,15 @@ const AA_MOST: u32 = knob!("AA_MOST", 6) as u32;
 const AA_TOWERS: u32 = knob!("AA_TOWERS", 6) as u32;
 const AA_HOME: u32 = knob!("AA_HOME", 2) as u32;
 
+/// The enemy's armed aircraft are heavy from this much metal of them at once (0: never). Against heavy aircraft the
+/// player begins the second tier sooner (`tier.rs`), for its flak, and keeps more anti-air: up to `AA_HEAVY` times
+/// its units and towers.
+const HEAVY_AIR: f32 = knob!("HEAVY_AIR", 600);
+const AA_HEAVY: f32 = knob!("AA_HEAVY", 1.5);
+/// The flak towers the advanced constructor builds against heavy aircraft (0: none): the anti-air tower it has, which
+/// throws far more at an aircraft than a first tier's.
+const FLAK_TOWERS: u32 = knob!("FLAK_TOWERS", 4) as u32;
+
 /// The cells added to the reach of an enemy's anti-air weapon: a bomber does not fly straight to its target.
 const CLEAR: i32 = 8;
 /// A bomber begins its run this many cells from its target, and goes back as far when its bombs are away. Nearer than
@@ -148,6 +157,8 @@ pub struct Memory {
     apart: bool,
     /// The most armed aircraft the enemy has had at once, finished or not: one in its plant will fly.
     most: u32,
+    /// The most metal of armed aircraft the enemy has had at once (`HEAVY_AIR`).
+    most_metal: u32,
     /// The bombers that have come to the last leg of their run, by their place in the unit table; 0 is none.
     run: [u32; BOMBERS],
     /// With `Level::fog`: the health each bomber had at the last pass, by its place in the unit table (0 is none);
@@ -176,6 +187,7 @@ pub const NO_MEMORY: Memory = Memory {
     ready: false,
     apart: false,
     most: 0,
+    most_metal: 0,
     run: [0; BOMBERS],
     watched: [(0, 0); WATCHED],
     craft: [(0, 0); WATCHED],
@@ -250,11 +262,13 @@ struct Seen {
     guns_wanted: u32,
     /// The most armed aircraft the enemy has had at once (`Memory::most`).
     most: u32,
+    /// Whether the enemy's aircraft are heavy (`HEAVY_AIR`).
+    heavy: bool,
     /// The bombers the player keeps: `Level::air`, or `AIR_SPLIT` where the land has been found split.
     keep: u32,
 }
 
-const NOTHING: Seen = Seen { plant_wanted: false, energy_wanted: false, bombers: 0, guns: 0, guns_wanted: 0, most: 0, keep: 0 };
+const NOTHING: Seen = Seen { plant_wanted: false, energy_wanted: false, bombers: 0, guns: 0, guns_wanted: 0, most: 0, heavy: false, keep: 0 };
 static mut SEEN: Seen = NOTHING;
 
 /// Forgets what a pass before this one left in the window.
@@ -366,6 +380,9 @@ pub fn look(slot: u32, memory: &mut Memory, world: &World) {
         flying = 1;
     }
     memory.most = memory.most.max(flying);
+    let metal: f32 = sight::enemy(slot).filter(|k| k.def.flies() && k.def.armed() && !k.def.is_builder()).map(|k| k.def.metal_cost()).sum();
+    memory.most_metal = memory.most_metal.max(metal as u32);
+    let heavy = AA > 0.0 && HEAVY_AIR > 0.0 && memory.most_metal as f32 >= HEAVY_AIR;
     if sight::TRACE {
         let now = game::ticks();
         if memory.answered == 0 && memory.most > 0 {
@@ -379,7 +396,8 @@ pub fn look(slot: u32, memory: &mut Memory, world: &World) {
     let affords = !crate::roulette::on() || me.metal_income() >= crate::roulette::AIR_INCOME;
     // One for each so many, rounded up.
     let wanted = AA * memory.most as f32;
-    let guns_wanted = (wanted as u32 + (wanted > (wanted as u32) as f32) as u32).min(AA_MOST);
+    let most = if heavy { (AA_MOST as f32 * AA_HEAVY) as u32 } else { AA_MOST };
+    let guns_wanted = (wanted as u32 + (wanted > (wanted as u32) as f32) as u32).min(most);
     *seen() = Seen {
         plant_wanted: air && ((memory.ready && affords && plants == 0) || more),
         energy_wanted: air && waiting && bombers < keep && short_of_energy(me),
@@ -387,6 +405,7 @@ pub fn look(slot: u32, memory: &mut Memory, world: &World) {
         guns,
         guns_wanted,
         most: memory.most,
+        heavy,
         keep,
     };
 }
@@ -522,23 +541,46 @@ pub fn raided(commander: Unit) -> bool {
 /// The most places with an anti-air tower that are looked at.
 const TOWERS: usize = 32;
 
+/// Whether the enemy's aircraft are heavy (`HEAVY_AIR`).
+pub fn heavy() -> bool {
+    seen().heavy
+}
+
 /// An anti-air tower for a builder to build, and the place to build it around: by the base first, then by the
 /// extractor nearest the builder that has none within `COVER`. None while the enemy has had no aircraft that can
 /// attack, when the builder has no such tower to build, and when the player has the towers of `AA_TOWERS`.
 pub fn tower(builder: Unit, world: &World) -> Option<(u32, Cell)> {
-    if AA == 0.0 || seen().most == 0 {
+    let most = if heavy() { (AA_TOWERS as f32 * AA_HEAVY) as u32 } else { AA_TOWERS };
+    tower_of(builder, world, most)
+}
+
+/// The same for the advanced constructor against heavy aircraft: its flak, to `FLAK_TOWERS`.
+pub fn flak(builder: Unit, world: &World) -> Option<(u32, Cell)> {
+    if !heavy() {
+        return None;
+    }
+    tower_of(builder, world, FLAK_TOWERS)
+}
+
+/// The anti-air tower a builder builds and its place, while the player has fewer than `most` towers that are at
+/// least half as strong: so a first tier's towers do not count against the second tier's.
+fn tower_of(builder: Unit, world: &World, most: u32) -> Option<(u32, Cell)> {
+    if AA == 0.0 || seen().most == 0 || most == 0 {
         return None;
     }
     let kind = best_of(builder.def(), is_tower, gun_worth)?;
+    let strength = |def: Def| def.anti_air().map_or(0.0, |(_, _, power)| power);
+    let least = 0.5 * strength(Def::of_kind(kind));
+    let counts = |def: Def| is_tower(def) && strength(def) >= least;
     let me = Player::of_slot(builder.owner());
     // Where the towers stand, and where a builder is on its way to build one.
     let mut have = [Cell { x: 0, y: 0 }; TOWERS];
     let mut count = 0;
     for unit in me.units() {
         let def = unit.def();
-        let at = if is_tower(def) {
+        let at = if counts(def) {
             unit.cell()
-        } else if let Some(order) = unit.order().filter(|o| def.mobile() && o.kind() == game::ORDER_BUILD && is_tower(Def::of_kind(o.build_kind()))) {
+        } else if let Some(order) = unit.order().filter(|o| def.mobile() && o.kind() == game::ORDER_BUILD && counts(Def::of_kind(o.build_kind()))) {
             order.cell()
         } else {
             continue;
@@ -548,7 +590,7 @@ pub fn tower(builder: Unit, world: &World) -> Option<(u32, Cell)> {
             count += 1;
         }
     }
-    if count as u32 >= AA_TOWERS {
+    if count as u32 >= most {
         return None;
     }
     let near = |at: Cell| have[..count].iter().filter(|c| distance(**c, at) <= COVER).count() as u32;
