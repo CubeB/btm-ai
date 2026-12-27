@@ -40,7 +40,7 @@ MAPS = (
 MARKS = (5400, 10800, 18000)
 # The metal made in the last `LATE` ticks of a match (3 minutes) is its income at the end.
 LATE = 5400
-LEVELS = ("Easy", "Normal", "Fair", "Hard")
+LEVELS = ("Easy", "Normal", "Fair", "Hard", "All-seeing")
 FIELDS = ["map", "seed", "seat", "result", "end", "left", "their_left", "lost", "their_lost", "first_armed", "armed_end", "their_armed_end", "late_metal", "their_late_metal"] + [
     f"{what}{m // 1800}" for m in MARKS for what in ("metal", "armed", "their_metal", "their_armed")
 ]

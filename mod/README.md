@@ -20,12 +20,14 @@ The mod has one setting, `level`:
 
 | Level | What it does |
 | --- | --- |
+| All-seeing | as Hard, but it knows where every unit of yours is without having seen it |
 | Hard | everything (the default) |
-| Fair | as Hard, but it knows of you only what its own units and radars have seen |
+| Fair | the same as Hard |
 | Normal | no bombers and no raiders, and the D-gun only when its commander is in danger |
 | Easy | as Normal, with no D-gun and no gun towers, and it goes for your commander only with a large wave |
 
-On Easy, Normal and Hard it knows where your units are without having seen them, as Fair does not.
+On Easy, Normal, Fair and Hard it knows of you only what its own units and radars have seen. It sends cheap fast scouts
+and scout planes to the map's start positions and round the map to find you and to see what you build.
 
 ## Match log
 

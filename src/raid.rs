@@ -599,7 +599,7 @@ pub fn pass(slot: u32, wave: &army::Memory, world: &World, now: u32) {
         let mut best: Option<(f32, Unit)> = None;
         // Air arm: but not from the bombers it keeps where the land is split (`air::keeps`).
         let kept = |unit: &Unit| world.split && crate::air::keeps(unit.def(), world);
-        for unit in me.units().filter(|u| army::is_fighter(u.def()) && !u.unfinished() && goes(u.def()) && !wave.in_wave(*u) && !p.has(*u) && based(u) && !kept(u)) {
+        for unit in me.units().filter(|u| army::is_fighter(u.def()) && !u.unfinished() && goes(u.def()) && !wave.in_wave(*u) && !p.has(*u) && based(u) && !kept(u) && !crate::scout::holds(*u)) {
             let speed = unit.def().speed();
             if best.is_none_or(|(b, _)| speed > b) {
                 best = Some((speed, unit));
@@ -648,7 +648,8 @@ pub fn pass(slot: u32, wave: &army::Memory, world: &World, now: u32) {
     let commander = if fog() { sight::commanders(slot).map(|(_, at, _)| at).next() } else { world.commander.map(place) };
     // Sight: while no building of the enemy is known, the first raider goes to look where the enemy started, alone,
     // as soon as it is made. An enemy unit met on the way is no reason to turn back.
-    let unfound = fog() && !sight::enemy(slot).any(|k| !k.def.mobile());
+    // (With scouts out, they find it.)
+    let unfound = fog() && !crate::scout::any() && !sight::enemy(slot).any(|k| !k.def.mobile());
     if !p.out || world.target.is_none() || unfound {
         let scout = p.units().next().filter(|_| unfound);
         let look = scout.and_then(|lead| look_point(p, field, slot, lead, false));
@@ -721,7 +722,7 @@ fn pass_on(p: &mut Party, slot: u32, world: &World, field: &Field, commander: Op
             p.nearest = i32::MAX;
             p.nearest_at = now;
             // Sight: with no target it knows of that is safe, the party, or one of it, goes to look for one.
-            if fog() && LOOKERS > 0 && p.target.is_none() {
+            if fog() && LOOKERS > 0 && p.target.is_none() && !crate::scout::any() {
                 look = look_point(p, field, slot, lead, true);
                 looker = Some(lead);
             }
@@ -743,7 +744,7 @@ fn pass_on(p: &mut Party, slot: u32, world: &World, field: &Field, commander: Op
         let from = place(unit);
         if let Some(intruder) = intruder.filter(|_| cells(unit.cell(), world.home) <= army::DEFEND && !field.deadly(from)) {
             if unit.order_target() != Some(intruder) {
-                game::order_attack_unit(unit, intruder);
+                sight::attack(slot, unit, intruder);
             }
             continue;
         }
@@ -759,7 +760,7 @@ fn pass_on(p: &mut Party, slot: u32, world: &World, field: &Field, commander: Op
             (Some(target), Some(aim)) if field.clear(from, aim.place, p.strength(from)) => {
                 // A target that dies is the raid's kill when a raider at it saw it.
                 at_it |= aim.visible && within(from, aim.place, unit.def().steady_range().max(NEAR));
-                if unit.order_target() != Some(target.unit) && !game::order_attack_unit(unit, target.unit) {
+                if unit.order_target() != Some(target.unit) && !sight::attack(slot, unit, target.unit) {
                     retreat(unit, rally, field, p.strength(from));
                 }
             }

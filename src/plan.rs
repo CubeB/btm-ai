@@ -394,7 +394,7 @@ fn census(player: Player, memory: &mut Memory, now: u32) -> Census {
                 if !unit.unfinished() && (unit.free() || unit.stranded() || stood) {
                     c.idle_builders.add(unit);
                 }
-            } else if is_fighter(def) {
+            } else if is_fighter(def) && !crate::scout::holds(unit) {
                 c.fighters += 1;
                 c.siege += (def.steady_range() >= crate::army::SIEGE_RANGE) as u32;
                 if !terrain::crosses(def) {
@@ -1161,6 +1161,10 @@ fn worth_of(offer: &Offer, def: Def, factory: Def) -> f32 {
 /// What an idle factory makes next: a constructor while the player is short of them, then of the fighting units worth
 /// making the one the player has fewest of for its worth.
 fn produce(factory: Unit, player: Player, c: &Census, world: &World) -> Option<Offer> {
+    // Sight: a scout the player is short of comes before anything else the factory can make but the first constructor.
+    if let Some(made) = crate::scout::produce(factory, c.constructors) {
+        return Some(made);
+    }
     // Second tier: an advanced factory makes its one constructor and nothing else.
     if let Some(made) = tier::produce(factory) {
         return made.and_then(|kind| offers(factory).find(|o| o.kind == kind));

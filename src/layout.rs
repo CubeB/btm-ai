@@ -42,6 +42,15 @@ pub mod Game {
 
 pub mod Mission {
     pub const type_: u32 = 0;
+    pub const rules: u32 = 3508;
+    pub const ruleCount: u32 = 3512;
+}
+
+pub mod MissionRule {
+    pub const type_: u32 = 0;
+    pub const x: u32 = 8;
+    pub const z: u32 = 10;
+    pub const SIZE: u32 = 12;
 }
 
 pub mod MovementClass {

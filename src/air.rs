@@ -895,7 +895,7 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
                 }
                 _ => {
                     memory.set_run(bomber, false);
-                    if game::order_attack_unit(bomber, aim) {
+                    if sight::attack(slot, bomber, aim) {
                         continue;
                     }
                 }
@@ -904,7 +904,7 @@ fn bombers(slot: u32, memory: &mut Memory, world: &World) {
         // Sight: with no target it can go for, one of the bombers goes to look for one: where an extractor would
         // stand in the part of the map nearest the enemy's start that has not been looked at for a while, but not
         // in the enemy's base, by a way no anti-air weapon it knows of reaches.
-        if fog() {
+        if fog() && !crate::scout::flying() {
             if !flight[..count].iter().flatten().any(|u| u.number() == memory.scout) {
                 memory.scout = bomber.number();
             }

@@ -30,8 +30,9 @@ plays by its rules: it builds from its factories' slots only, pays for its rolls
 
 | Level | What it does |
 | --- | --- |
+| `All-seeing` | as hard, but it reads where every enemy unit is (what `Hard` was to version 1.2) |
 | `Hard` | everything; the one it has when none is chosen |
-| `Fair` | as hard, but it knows of the enemy only what its own units and radars have seen |
+| `Fair` | the same as `Hard` (kept so that a match set up with it loads) |
 | `Normal` | no bombers and no raiders, and the D-gun only when the commander is in danger |
 | `Easy` | as normal, with no D-gun, no gun towers, and a strike on the commander only by a wave of twelve |
 
@@ -43,6 +44,13 @@ person has to deal with, and none has been measured against people.
 **The match log** (`src/matchlog.rs`). In a match with at least one person, the normal build writes what happened on
 btm's error stream, which btm-lobby keeps in a file for each match. `python matchlog.py LOG ...` prints a timeline, a
 table for each player and the AI's weak spots. It reads the game and what the AI keeps, and changes neither.
+
+**Limited sight.** Every level but `All-seeing` knows of the enemy only what its own units, radars and memory tell it
+(`src/sight.rs`), and scouts (`src/scout.rs`): one or two cheap fast ground units and then scout planes, to the start
+positions the map names (not who began where), then to the squares not seen for longest, the enemy's buildings first.
+The knobs `SCOUT*`, `AIR_SCOUTS` and `FOG_MARCH` are first guesses; none of this has been measured. Where this file says
+below that `FOG` is off or names the level `Fair`, it is of the build before. What it still knows beyond a person: a
+remembered unit's death, at once; sight is a circle, with no hills and no jamming.
 
 ## Building it
 
@@ -73,7 +81,7 @@ What a handler module may not do shaped the rest:
   stand (`Def::site_metal`) are written here, from btm's `specs/orders.md`, `specs/units.md` and `specs/map.md`.
 - **What it sends is done after the call.** So the orders given in a turn are remembered for the rest of it (`GIVEN` in
   `src/game.rs`): a unit that has just been given an order is not free for the next part of the turn.
-- **Its data and its stack share 32768 bytes.** `pack.py` refuses a build whose data leaves the stack less than 17 KB of them.
+- **Its data and its stack share 32768 bytes.** `pack.py` refuses a build whose data leaves the stack less than 16 KB of them.
   The most a turn used, over 27000 ticks on four maps at `Hard` and `Fair`, was 9708 bytes, and with Factory Roulette 10448 (9000 ticks on
   one map).
 - **A call has a budget of steps** (`fuel_budget` in `mod.json`), and a mod that runs out of it is dropped for the match. The

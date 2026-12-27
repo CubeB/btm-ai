@@ -22,9 +22,10 @@ pub struct Level {
     pub strike: u32,
 }
 
-/// Everything. A build with knobs set changes this one.
+/// Everything, knowing of the enemy only what its own units and radars have seen. A build with knobs set changes this
+/// one.
 const HARD: Level = Level {
-    fog: knob!("FOG", 0) != 0.0,
+    fog: knob!("FOG", 1) != 0.0,
     air: knob!("AIR", 3) as u32,
     raid: knob!("RAID", 3) as usize,
     dgun: knob!("DGUN", 3) as u32,
@@ -33,14 +34,16 @@ const HARD: Level = Level {
 };
 
 /// The levels, in the order of the setting's `choices` in `mod.json`.
-const LEVELS: [Level; 4] = [
+const LEVELS: [Level; 5] = [
     // Easy: as normal, with no D-gun, no gun towers, and a strike on the commander only by a wave of twelve.
-    Level { fog: false, air: 0, raid: 0, dgun: 0, towers: 0, strike: 12 },
+    Level { air: 0, raid: 0, dgun: 0, towers: 0, strike: 12, ..HARD },
     // Normal: no bombers and no raiders; the commander fires its D-gun only when it is in danger.
     Level { air: 0, raid: 0, dgun: 1, ..HARD },
-    // Fair: as hard, but knowing of the enemy only what its own units and radars have seen.
-    Level { fog: true, ..HARD },
+    // Fair: the same as Hard, kept so that a match set up with it still loads (btm refuses a setting's unknown choice).
     HARD,
+    HARD,
+    // All-seeing: as Hard, but reading where every enemy unit is, as the game's own computer player does.
+    Level { fog: false, ..HARD },
 ];
 
 static mut CHOSEN: Level = HARD;
@@ -53,7 +56,7 @@ pub fn level() -> Level {
 
 /// Reads the match's level, at the start of a call.
 pub fn begin() {
-    let chosen = LEVELS[(crate::keep::setting(0) as usize).min(LEVELS.len() - 1)];
+    let chosen = LEVELS.get(crate::keep::setting(0) as usize).copied().unwrap_or(HARD);
     // SAFETY: as `level`.
     unsafe { CHOSEN = chosen }
 }
