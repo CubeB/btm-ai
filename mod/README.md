@@ -16,7 +16,7 @@ It gets no extra metal, energy or units at any level. Even on Easy it is stronge
 
 ## Level
 
-The mod has one setting, `level`:
+The setting `level`:
 
 | Level | What it does |
 | --- | --- |
@@ -31,7 +31,10 @@ and scout planes to the map's start positions and round the map to find you and 
 
 ## Match log
 
-In a match with at least one person, the mod writes a log of what happens, on your own PC: every half minute each
+The setting `match_log` is off by default. Turn it on in the mod's settings, when you set up the match, to help improve the
+AI. It holds for the whole match: every player's PC then writes its own log.
+
+With it on, in a match with at least one person, the mod writes a log of what happens, on your own PC: every half minute each
 player's metal, energy and units, and the attacks, losses and decisions of the computer players. It names players by
 slot number only, with no names, addresses or chat. btm-lobby keeps it in the log file it makes for each match.
 The mod sends nothing anywhere.

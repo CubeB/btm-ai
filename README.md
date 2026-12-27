@@ -41,7 +41,7 @@ won 8, `Normal` 6 and `Fair` 6; none lost, and the other 4 had not ended after 3
 the maps, won 1 of 4, and the other 3 had not ended. These are too few to rank the levels by. What a level changes is what a
 person has to deal with, and none has been measured against people.
 
-**The match log** (`src/matchlog.rs`). In a match with at least one person, the normal build writes what happened on
+**The match log** (`src/matchlog.rs`). With the setting `match_log` on (off by default), in a match with at least one person, the normal build writes what happened on
 btm's error stream, which btm-lobby keeps in a file for each match. `python matchlog.py LOG ...` prints a timeline, a
 table for each player and the AI's weak spots. It reads the game and what the AI keeps, and changes neither.
 

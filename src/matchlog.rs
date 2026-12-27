@@ -1,4 +1,4 @@
-//! The match log: in a match with at least one person, lines on btm's error stream (`Log`, `hooks` 1.11, btm 0.4.0)
+//! The match log: with the mod's setting `match_log` on (it is off by default), in a match with at least one person, lines on btm's error stream (`Log`, `hooks` 1.11, btm 0.4.0)
 //! that say what happened and why the mod may have lost, for `matchlog.py` to read. btm-lobby keeps the stream in a
 //! file for each match.
 //!
@@ -16,6 +16,8 @@ use core::ptr::read_unaligned;
 use crate::game::{self, layout as L, Cell, Def, Player, Unit};
 use crate::{army, keep};
 
+/// The place of the setting `match_log` in `mod.json`.
+const MATCH_LOG: u32 = 1;
 /// The lines of a match's first moments are written for this many slots.
 const SLOTS: usize = 10;
 /// The seconds of an interval: what `eco`, `units` and `act` are written for.
@@ -134,7 +136,7 @@ const NO_SLOT: Slot = Slot {
 struct State {
     /// The tick of the last look; 0 before the first.
     last: u32,
-    /// A person plays and so does the mod: the log is written.
+    /// The setting `match_log` is on, a person plays and so does the mod: the log is written.
     on: bool,
     /// The first lines are written.
     begun: bool,
@@ -355,7 +357,7 @@ fn enemies(slot: u32) -> impl Iterator<Item = Player> {
 fn fresh(now: u32) {
     let s = state();
     if s.last == 0 || now < s.last || now > s.last + 90 {
-        s.on = (0..10).any(|p| is_person(Player::of_slot(p))) && (0..10).any(crate::plays);
+        s.on = keep::setting(MATCH_LOG) != 0 && (0..10).any(|p| is_person(Player::of_slot(p))) && (0..10).any(crate::plays);
         s.begun = false;
         s.ended = 0;
         s.lines = 0;
@@ -366,7 +368,7 @@ fn fresh(now: u32) {
 
 fn first_lines() {
     let size = game::map_size();
-    let level = ["Easy", "Normal", "Fair", "Hard"][(keep::setting(0) as usize).min(3)];
+    let level = ["Easy", "Normal", "Fair", "Hard", "All-seeing"][(keep::setting(0) as usize).min(4)];
     let mut line = Line::new(None, "start");
     line.word("mod", env!("CARGO_PKG_VERSION")).word("level", level).pair("size", size.x, "x", size.y);
     line.int("fog", crate::level::fog() as i32).int("late", (game::ticks() > 90) as i32).write();
@@ -610,7 +612,8 @@ fn threat(p: u32, at: Cell) -> (i32, Option<Unit>) {
 
 fn commander_watch(p: u32, slot: &mut Slot, commander: Unit, home: Cell) {
     let (hp, d) = (commander.health_percent(), distance(commander.cell(), home));
-    let level = if hp < 30 { 2 } else { (hp < 60) as u8 };
+    // At the first tick a commander's health is not set yet.
+    let level = if hp <= 0 { 0 } else if hp < 30 { 2 } else { (hp < 60) as u8 };
     let worse = level > slot.hurt;
     let leaves = !slot.away && d > AWAY;
     let back = slot.away && d < HOME;
