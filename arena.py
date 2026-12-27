@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
@@ -181,10 +182,23 @@ def run(a):
             f.write(text)
         cmd = [core, "play", "--game", game, stem + ".txt", "--out", stem + ".out", "--mod-dir", os.path.join(mod, str(seat))]
         cmd += ["--mod-setting", f"1:level={a.level}", "--mod-dir", os.path.join(ROOT, "referee"), "--mod-setting", f"2:every={a.report}"]
+        if getattr(a, "units", False):
+            cmd += ["--mod-setting", "2:units=1"]
         if vs:
             cmd += ["--mod-dir", os.path.join(vs, str(1 - seat)), "--mod-setting", f"3:level={a.vs_level}"]
         for folder in a.also or []:
             cmd += ["--mod-dir", os.path.abspath(folder)]
+        if getattr(a, "spar", None) is not None:
+            # The sparring mod is given to the other seat; its place among the mods numbers its settings.
+            place = 3 + bool(vs) + len(a.also or [])
+            cmd += ["--mod-dir", os.path.join(ROOT, "sparring"), "--mod-setting", f"{place}:player={1 - seat}"]
+            for line in filter(None, a.spar.split(",")):
+                cmd += ["--mod-setting", f"{place}:{line}"]
+        if getattr(a, "meter", False):
+            cmd += ["--mod-dir", os.path.join(ROOT, "meter")]
+        # A folder that says the machine is being timed (BENCH_LOCK): no match is started while it is there.
+        while os.path.isdir(os.environ.get("BENCH_LOCK") or ""):
+            time.sleep(10)
         with open(stem + ".log", "w", encoding="utf-8") as log:
             subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, CORE_NOPRES="1"), cwd=ROOT)
         shutil.rmtree(stem + ".out", ignore_errors=True)
@@ -378,7 +392,10 @@ def main():
     r.add_argument("--sides", help="the sides of slots 0 and 1, as ARM,CORE (both ARM without it)")
     r.add_argument("--set", action="append", help="a line of the scenario, as difficulty=2 (may be given more than once)")
     r.add_argument("--report", type=int, default=1800)
+    r.add_argument("--units", action="store_true", help="the referee also counts each player's units by type, in the logs")
+    r.add_argument("--meter", action="store_true", help="the meter mod writes each death, for measure.py")
     r.add_argument("--also", action="append", help="the folder of one more mod for each match (may be given more than once)")
+    r.add_argument("--spar", help="hand the opponent of the mod second-tier aircraft (sparring/): its settings as name=value,name=value, or empty for the defaults")
     r.add_argument("--game")
     r.add_argument("--core")
     r.set_defaults(fn=run)
@@ -408,6 +425,7 @@ def main():
     g.add_argument("--set", action="append", help="a line of the scenario, as difficulty=2 (may be given more than once)")
     g.add_argument("--report", type=int, default=1800)
     g.add_argument("--also", action="append", help="as for run")
+    g.add_argument("--spar", help="as for run")
     g.add_argument("--game")
     g.add_argument("--core")
     g.set_defaults(fn=league)

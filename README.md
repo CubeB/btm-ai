@@ -262,7 +262,7 @@ either side and added units work.
   when its gun reaches. A unit under water is reached by depth charges only. An enemy ship near the base is gone
   for first, and while one has been near, a builder builds a torpedo launcher by the dock (`SEA_TOWERS`, one).
   Once the enemy has an aircraft that can attack, the shipyard makes anti-air boats first, by the air arm's count
-  (`AA`), and they stay by the base.
+  (`AA`), and they stay by the commander.
 - **Aircraft** (`src/air.rs`; `AIR`, three bombers, and `AA`: see "The air arm"). With `AIR`, where the land is not split, a
   player that has had three fighting units at once (`AIR_AFTER`) builds an aircraft plant as its second factory, and
   the plant makes bombers and nothing else, to `AIR` of them and again as they are lost. A bomber is an aircraft whose
@@ -271,10 +271,10 @@ either side and added units work.
   `AIR_LEAST` (one), at an enemy extractor, energy building or constructor that no anti-air weapon reaches, by a
   straight way that none reaches: the one worth most for the bombers it takes and the way to it. The enemy commander
   is a target too, worth less than the others until it is hurt. With nothing to attack the bombers go home. With
-  `AA`, once the enemy has an aircraft that can attack, a factory makes anti-air units before its others, one for
-  each such aircraft the enemy has had at once (`AA` a unit, to `AA_MOST`, six); a constructor builds anti-air towers
-  before anything else, two by the base (`AA_HOME`) and then one by each extractor that has none within 22 cells, to
-  six in all (`AA_TOWERS`); the anti-air units stand between the base and its front and go in no wave; and the
+  `AA`, once the enemy has an aircraft that can attack, a factory makes anti-air units before its others, two for
+  each such aircraft the enemy has had at once (`AA` a unit, to `AA_MOST`, sixteen); a constructor builds anti-air towers
+  before anything else, four by the base (`AA_HOME`) and then one by each extractor that has none within 22 cells, to
+  twelve in all (`AA_TOWERS`); the anti-air units stand by the commander (`GUNS_COM`) and go in no wave; and the
   commander goes home while an armed aircraft is within 40 cells of it. An anti-air weapon is one that tracks its
   target (but a torpedo, or a missile that shoots down missiles) or that fires at aircraft only. Where the land is
   split the bombers are units of the waves and of the raid. With `AIR_SPLIT` (off; twelve in the matches measured)
@@ -285,10 +285,10 @@ either side and added units work.
   go at what the weapons do reach, the least guarded first and the weapons before the rest (`AIR_BRAVE`). A
   construction aircraft is no target there, nor anywhere with `AIR_GROUND` (off): a bomber ordered at one follows
   it about and drops nothing.
-- **Second tier** (`src/tier.rs`; `TIER2`, off: see "The second tier"). An advanced constructor is a mobile builder
+- **Second tier** (`src/tier.rs`; `TIER2`, on: see "The second tier"). An advanced constructor is a mobile builder
   whose best extractor takes more of a deposit than those of the player's own builders, and an advanced factory a
   building that makes one. Once the first tier is running (eight extractors, `TIER2_EXTRACTORS`, or no deposit left
-  in a constructor's reach; 16 metal a second as a mean over 20 seconds, `TIER2_INCOME`; a factory, and three
+  in a constructor's reach; 12 metal a second as a mean over 20 seconds, `TIER2_INCOME`, or after 12 minutes 7 once that has not risen by a tenth for three minutes, `TIER2_STALL`; a factory, and three
   fighting units standing) and no enemy fighting unit has been near the base for half a minute, the next
   constructor that can builds the advanced factory. The factory makes one advanced constructor, again when it is lost, and nothing else. That constructor
   reclaims the player's extractor on the deposit where a better one gains most, builds the better one where it
@@ -298,7 +298,7 @@ either side and added units work.
   whenever the energy for one is to spare. While any of this is being built the factories go by its account and not
   by the metal to spare: they start no unit while it has had less than `TIER2_SHARE` of the metal made, start one
   as soon as it has, and when it has had more, the second tier begins nothing new until the rest has caught up.
-  With less than half of `TIER2_INCOME` coming in, what is being built is given up.
+  With less than half of `TIER2_STALL_INCOME` (3.5 metal a second) coming in, what is being built is given up.
 
 It reads the enemy's units from the game's records with no test of what the player has seen, as `ai` does, unless
 built with the switch below (`FOG`), with which every part goes by what the player's own units have seen.
@@ -1372,8 +1372,8 @@ turned two matches that the build without it wins by force (Painted Desert, Dark
 a player that is winning with its army should not stop to build. Twelve matches cannot tell 3 and 3 from 4 and 4,
 nor 1 and 5; they can tell 0 and 9.
 
-**The knobs** are `TIER2` (0), `TIER2_EXTRACTORS` (8), `TIER2_INCOME` (16), `TIER2_FIGHTERS` (3), `TIER2_CALM`
-(30), `TIER2_SHARE` (0.6), `TIER2_SAVE` (0), `TIER2_SPARE` (0), `TIER2_AHEAD` (0) and `TIER2_FUSION` (20), `TIER2_UNITS` (1) and `TIER2_PAYBACK` (0). What
+**The knobs** are `TIER2` (1), `TIER2_EXTRACTORS` (8), `TIER2_INCOME` (12), `TIER2_FIGHTERS` (3), `TIER2_CALM`
+(30), `TIER2_SHARE` (0.7), `TIER2_SAVE` (0), `TIER2_SPARE` (0), `TIER2_AHEAD` (0) and `TIER2_FUSION` (20), `TIER2_UNITS` (1) and `TIER2_PAYBACK` (0). What
 else was tried on the same twelve matches, some of it on earlier builds of the knob:
 
 - `TIER2_SHARE` 1 (the factories make nothing while the second tier builds), from 8 a second: four lost and none
@@ -1420,6 +1420,55 @@ could be told from it, so `TIER2` stays off:
 | none (from 16 metal a second) | 8 | 9 | 15 |
 | `TIER2_INCOME=12 TIER2_SHARE=0.4` | 7 | 10 | 15 |
 | `TIER2_INCOME=10 TIER2_SHARE=0.5 TIER2_PAYBACK=600` | 7 | 9 | 16 |
+
+**Turned on** (2026-12-27). The second tier is wanted for itself (moho mines, its units in a long game), so the bar
+for it is that it plays no worse, not that it wins more. It is now on: from 12 metal a second, or, once the first tier
+has stopped gaining (`TIER2_STALL`, `TIER2_STALL_INCOME` 7, `TIER2_STALL_EXTRACTORS` 5, `TIER2_STALL_AFTER`), from 7,
+with `TIER2_SHARE` 0.7. Against the build with `TIER2=0`, 30 minutes (54000 ticks), sixteen maps, both seats:
+
+| Matches | won | lost | not ended |
+|---|---|---|---|
+| ARM, seed 1 | 7 | 9 | 16 |
+| ARM, seeds 2 and 3 | 14 | 18 | 32 |
+| CORE, seed 1 | 3 | 4 | 25 |
+
+24 won and 31 lost of 128: not a difference that can be told from none (sign test p about 0.4), but every set leans
+slightly to the side without, so a loss of a few hundredths in the score is not ruled out. It does not make the two
+sides finish more often: the build against itself left 12 of 32 undecided with it, 14 without. Against the game's own
+AI it won 59 of 64 and lost none (60 without). A moho mine stands in about a third of the matches, those where the
+first tier holds; where the extractors are being raided there is not the metal for it. With Factory Roulette (8
+matches) the mod built an advanced lab, its constructor and mohos, without a fault. Recorded and replayed (two maps,
+45000 ticks, both seats the mod) the sync hashes were all equal.
+
+**Flak** (2026-12-27). Once the enemy has had `HEAVY_AIR` (600) metal of armed aircraft at once, the player keeps up
+to `AA_HEAVY` (1.5) times the anti-air units and towers, begins the second tier from `TIER2_AIR_INCOME` (10), and the
+advanced constructor builds up to `FLAK_TOWERS` (4) of its anti-air tower, ARM's and CORE's flak by what it does, not
+by its name. It has not been shown to help. Against the build without it, both under the sparring mod's second-tier
+bombers (`--spar`): 3 won, 43 lost, 18 not ended of 64 with it, 3, 41 and 20 without (one Phoenix each three minutes,
+to four); flak stood in 9 of the 64. With a heavier raid, 0 and 23 of 32 against 1 and 22. The second tier is mostly
+not reached while bombed. Without such aircraft it plays the same, match for match (64 matches).
+
+**Anti-air by the commander** (2026-12-27). Under a raid of second-tier bombers the matches were lost by the
+commander's death, and the anti-air units stood elsewhere. They now stand by it (`GUNS_COM`), and there are more of them
+(`AA` 2, `AA_MOST` 16, `AA_TOWERS` 12, `AA_HOME` 4). Measured with `--spar` with `share=35,boost=12` (the raider pays
+for its bombers out of its own income, and both sides are given 12 metal a second so that both reach the second tier),
+`--meter` and `measure.py`, against the build before the flak, sixteen maps, both seats, seeds 1 and 2:
+
+| 64 matches each | commander killed | won | minute beaten (end if not) | commander killed by aircraft, a match | raiders shot down |
+|---|---|---|---|---|---|
+| ARM, before | 47 | 2 | 21.6 | 0.7 | 5.0 |
+| ARM, flak only | 48 | 1 | 21.0 | 0.7 | 5.8 |
+| ARM, more anti-air only, with flak | 40 | 6 | 21.7 | 0.5 | 4.4 |
+| ARM, by the commander, no flak | 28 | 8 | 24.5 | 0.4 | 3.7 |
+| ARM, by the commander, with flak | 22 | 7 | 26.2 | 0.3 | 2.6 |
+| ARM, all of it | 9 | 5 | 27.7 | 0.1 | 1.3 |
+| CORE, before | 46 | 1 | 21.7 | 0.7 | 4.8 |
+| CORE, all of it | 12 | 5 | 27.7 | 0.1 | 1.7 |
+
+Fighters from the aircraft plant (up to eight) added nothing and are not in. Fewer raiders are shot down because the
+raider here is the mod itself, which keeps its bombers from what anti-air covers: part of the gain is that it is held
+off, which a person with bombers need not be. Without a raid it plays no worse: 14 won, 13 lost, 37 not ended against
+the build before, and 59 won, none lost of 64 against the game's own AI.
 
 ## Where the builders' time goes
 
@@ -1743,7 +1792,7 @@ what should gain most, from what the matches show (2026-12-22):
 6. **Fair play.** Seeing only what it has seen (`FOG`, the level called fair) loses to the build that reads the
    records and to nothing else. To make it cost less: radar towers, a scout kept alive, and what a person infers
    (a bomber seen means an aircraft plant).
-7. **The second tier** (`TIER2`, built, off): it does not pay inside 40 minutes while deposits are free. It will where
+7. **The second tier** (`TIER2`, on): it has not been shown to pay inside 40 minutes while deposits are free. It will where
    they run out, and for item 5.
 8. **Counter production**: range against towers, area weapons against a swarm; anti-air is done.
 9. **Levels** that are further apart, and an easiest one for a first match.

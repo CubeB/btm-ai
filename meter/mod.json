@@ -1,0 +1,9 @@
+{
+  "format": 1,
+  "name": "Meter",
+  "version": "1.0",
+  "description": "Writes a line for each unit that dies: whose, what it cost and whether an aircraft killed it, for the arena to measure air defence. It changes nothing.",
+  "requires": {"hooks": 1, "lua": 1},
+  "parts": [{"kind": "lua", "name": "meter.lua"}],
+  "hooks": [{"hook": "UnitDestroyed", "part": "meter.lua"}]
+}
