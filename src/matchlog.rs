@@ -357,7 +357,9 @@ fn enemies(slot: u32) -> impl Iterator<Item = Player> {
 fn fresh(now: u32) {
     let s = state();
     if s.last == 0 || now < s.last || now > s.last + 90 {
-        s.on = keep::setting(MATCH_LOG) != 0 && (0..10).any(|p| is_person(Player::of_slot(p))) && (0..10).any(crate::plays);
+        let wanted = keep::setting(MATCH_LOG) != 0 && (0..10).any(|p| is_person(Player::of_slot(p)));
+        // The knob `LOG_ALL` writes it in any match, for `quick.py`.
+        s.on = (wanted || crate::knob::knob!("LOG_ALL", 0) != 0.0) && (0..10).any(crate::plays);
         s.begun = false;
         s.ended = 0;
         s.lines = 0;
