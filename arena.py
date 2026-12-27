@@ -193,6 +193,8 @@ def run(a):
             cmd += ["--mod-dir", os.path.join(ROOT, "sparring"), "--mod-setting", f"{place}:player={1 - seat}"]
             for line in filter(None, a.spar.split(",")):
                 cmd += ["--mod-setting", f"{place}:{line}"]
+        if getattr(a, "meter", False):
+            cmd += ["--mod-dir", os.path.join(ROOT, "meter")]
         with open(stem + ".log", "w", encoding="utf-8") as log:
             subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, CORE_NOPRES="1"), cwd=ROOT)
         shutil.rmtree(stem + ".out", ignore_errors=True)
@@ -387,6 +389,7 @@ def main():
     r.add_argument("--set", action="append", help="a line of the scenario, as difficulty=2 (may be given more than once)")
     r.add_argument("--report", type=int, default=1800)
     r.add_argument("--units", action="store_true", help="the referee also counts each player's units by type, in the logs")
+    r.add_argument("--meter", action="store_true", help="the meter mod writes each death, for measure.py")
     r.add_argument("--also", action="append", help="the folder of one more mod for each match (may be given more than once)")
     r.add_argument("--spar", help="hand the opponent of the mod second-tier aircraft (sparring/): its settings as name=value,name=value, or empty for the defaults")
     r.add_argument("--game")
