@@ -191,6 +191,13 @@ pub struct Memory {
     aims: [(u16, u8); WATCHED],
 }
 
+impl Memory {
+    /// The bombing runs flown (`matchlog`).
+    pub(crate) fn runs(&self) -> u32 {
+        self.runs
+    }
+}
+
 pub const NO_MEMORY: Memory = Memory {
     ready: false,
     apart: false,

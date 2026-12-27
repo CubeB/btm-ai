@@ -180,7 +180,7 @@ fn block_base() -> u32 {
 
 /// A pointer stored in a record is an offset into the block, and 0 is null.
 #[inline(always)]
-fn address(offset: u32) -> u32 {
+pub(crate) fn address(offset: u32) -> u32 {
     if offset == 0 {
         0
     } else {
@@ -302,6 +302,11 @@ impl Player {
 
     pub fn slot(self) -> u32 {
         (self.0 - game() - L::Game::players) / L::Player::SIZE
+    }
+
+    /// The record's address, for what reads a field of its own (`matchlog`).
+    pub(crate) fn address(self) -> u32 {
+        self.0
     }
 
     /// Whether the slot holds a player that is still in the match.
@@ -471,6 +476,14 @@ impl Unit {
         }
         let flags = r32(at + L::Unit::flags);
         (ru16(at + L::Unit::unitDefIndex) != 0 && flags & UNIT_ALIVE != 0 && flags & UNIT_KILL_PENDING == 0).then_some(Unit(at))
+    }
+
+    /// The unit record in a place of the game's unit table, a dying unit's too.
+    pub(crate) fn record(number: u32) -> Option<Unit> {
+        let base = address(r32(game() + L::Game::units));
+        let at = base.wrapping_add(number.wrapping_mul(L::Unit::SIZE));
+        let inside = base != 0 && number != 0 && at <= address(r32(game() + L::Game::unitsEnd));
+        (inside && ru16(at + L::Unit::unitDefIndex) != 0).then_some(Unit(at))
     }
 
     /// The slot of the unit's player.
@@ -652,6 +665,11 @@ const DEF_FLYING: u32 = 0x800;
 pub struct Def(u32);
 
 impl Def {
+    /// The definition's address, for what reads a field of its own (`matchlog`).
+    pub(crate) fn address(self) -> u32 {
+        self.0
+    }
+
     pub fn of_kind(kind: u32) -> Def {
         Def(address(r32(game() + L::Game::defs)) + L::UnitDef::SIZE * kind)
     }

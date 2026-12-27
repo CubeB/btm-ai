@@ -18,6 +18,7 @@ mod game;
 mod keep;
 mod knob;
 mod level;
+mod matchlog;
 mod plan;
 mod raid;
 mod roulette;
@@ -107,6 +108,7 @@ pub extern "C" fn game_frame(_hook: i32, args: *const i32, _count: i32, _current
     // SAFETY: the engine gives the hook's two words at `args`: the tick, and its phase.
     let phase = unsafe { args.add(1).read() };
     let player = phase / PHASES_A_PLAYER;
+    matchlog::frame(phase);
     if phase % PHASES_A_PLAYER == 0 && plays(player) {
         keep::wipe();
         turn(player as u32);
@@ -123,6 +125,8 @@ fn turn(player: u32) {
     // SAFETY: the module runs on one thread, and `load` and `save` hold no reference to it.
     pass(player, unsafe { &mut *(&raw mut STATE) });
     keep::save(player);
+    // SAFETY: as above.
+    matchlog::turn(player, unsafe { &*(&raw const STATE) });
     game::tell(player);
 }
 

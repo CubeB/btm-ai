@@ -178,7 +178,7 @@ pub const GIVEN: Table<crate::game::Given> = Table::new(GIVEN_AT, crate::game::O
 /// The mod's window: its data, and then its stack, which begins at the window's end in every call.
 const WINDOW: u32 = 32768;
 /// The most the data may take of it: `pack.py` checks it.
-const DATA: u32 = 15360;
+const DATA: u32 = 19456;
 
 /// The window's part that is the stack's.
 fn stack() -> (u32, u32) {
@@ -214,6 +214,13 @@ fn placed<const N: usize>(list: [Kept; N], first: usize) -> impl Iterator<Item =
         at += room(kept.size);
         (kept, here)
     })
+}
+
+/// Where what is kept of a player begins in the store, its `PlayerState` first (`of_player`): for a read of it outside
+/// the player's turn (`matchlog`). Only after `open`.
+pub(crate) fn player_state(slot: u32) -> *const u8 {
+    // SAFETY: inside the store.
+    unsafe { (AT + (PLAYERS_AT + slot as usize % 10 * PLAYER + 8) as u32) as *const u8 }
 }
 
 /// Loads what is kept for the match and for a player. The store is all 0 when a match begins: then `forget_match` and
