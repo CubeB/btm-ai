@@ -6,7 +6,7 @@
   "readme": "README.md",
   "requires": {"hooks": 1, "layout": 1},
   "parts": [
-    {"kind": "module", "name": "ai_plus.wasm", "digest": "7357bee08bd1b87084d6467006e97f2f420108ad698215fd4c18fb8d57e613ab", "fuel_budget": 500000000, "imports": ["FindMod", "Self", "Send", "Store", "StoreSize", "StoreWrite"]}
+    {"kind": "module", "name": "ai_plus.wasm", "digest": "20f61b649f4281d3baca805f1b2d4a0bba7bfd4764bc17be8466271d518757e7", "fuel_budget": 500000000, "imports": ["FindMod", "Self", "Send", "Store", "StoreSize", "StoreWrite"]}
   ],
   "hooks": [
     {"hook": "GameFrame", "part": "ai_plus.wasm", "export": "game_frame", "filter": {"subjects": [0, 3, 6, 9, 12, 15, 18, 21, 24, 27]}},
