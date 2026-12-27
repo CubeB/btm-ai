@@ -25,3 +25,65 @@ Mod.on("UnitDestroyed", function(unit, unitType, owner, attacker, killType)
   Mod.log(string.format("meter tick %d owner %d %s metal %.0f air %d by %d", Game.tick(), owner, class(unitType),
     (Read.unitType(unitType, "metal") or 0) * done, Read.unitType(unitType, "flying") and 1 or 0, by))
 end)
+
+-- Where each commander is, once a second, for commander.py:
+--   meter com tick T owner P foe B own O enemycom C health H
+-- B is the way to the nearest building of another player's, O to the nearest of its own, C to the nearest other
+-- commander, all in world units (-1: there is none).
+local function away(x, z, unit)
+  local ux, _, uz = Unit.position(unit)
+  return math.sqrt((ux - x) ^ 2 + (uz - z) ^ 2)
+end
+
+Mod.on("GameFrame", function()
+  local tick = Game.tick()
+  if tick % 30 ~= 0 then return end
+  local coms, buildings = {}, {}
+  for player = 0, 9 do
+    if Read.player(player, "controller") then
+      buildings[player] = {}
+      for _, unit in ipairs(Unit.all(player)) do
+        local kind = Unit.type(unit)
+        if Read.unitType(kind, "commander") then
+          coms[player] = unit
+        elseif not Read.unitType(kind, "mobile") then
+          table.insert(buildings[player], unit)
+        end
+      end
+    end
+  end
+  for player, com in pairs(coms) do
+    local x, _, z = Unit.position(com)
+    local foe, own, other = -1, -1, -1
+    for p, list in pairs(buildings) do
+      for _, unit in ipairs(list) do
+        local d = away(x, z, unit)
+        if p == player then
+          if own < 0 or d < own then own = d end
+        elseif foe < 0 or d < foe then
+          foe = d
+        end
+      end
+    end
+    for p, unit in pairs(coms) do
+      if p ~= player then
+        local d = away(x, z, unit)
+        if other < 0 or d < other then other = d end
+      end
+    end
+    Mod.log(string.format("meter com tick %d owner %d foe %.0f own %.0f enemycom %.0f health %d",
+      tick, player, foe, own, other, Read.unit(com, "health") or 0))
+  end
+end)
+
+-- A commander's death: what killed it.
+--   meter comdeath tick T owner P kill K by N TYPE foe B own O
+Mod.on("UnitDestroyed", function(unit, unitType, owner, attacker, killType)
+  if not Read.unitType(unitType, "commander") then return end
+  local by, name = -1, "none"
+  if attacker >= 0 then
+    local ok, player, kind = pcall(function() return Unit.player(attacker), Unit.typeName(Unit.type(attacker)) end)
+    if ok and player then by, name = player, kind end
+  end
+  Mod.log(string.format("meter comdeath tick %d owner %d kill %d by %d %s", Game.tick(), owner, killType, by, name))
+end)
