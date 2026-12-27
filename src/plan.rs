@@ -434,7 +434,7 @@ fn census(player: Player, memory: &mut Memory, now: u32) -> Census {
 
 /// The opening: this many extractors and energy buildings before the first factory.
 const OPENING_EXTRACTORS: u32 = knob!("OPENING_EXTRACTORS", 2) as u32;
-const OPENING_ENERGY: u32 = knob!("OPENING_ENERGY", 2) as u32;
+const OPENING_ENERGY: u32 = knob!("OPENING_ENERGY", 4) as u32;
 /// The energy buildings a player may have beyond its extractors before more extractors come first.
 const ENERGY_LEAD: u32 = knob!("ENERGY_LEAD", 1) as u32;
 /// More factories are built while metal piles up, to this many.
