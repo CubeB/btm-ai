@@ -215,12 +215,14 @@ fn dgun(slot: u32, world: &World, f: &Field) {
     let (cell, home) = (commander.cell(), world.home);
     let far_home = (cell.x - home.x).abs().max((cell.y - home.y).abs());
     let leashed = LEASH > 0 && far_home > LEASH;
+    // With `caution` it does not hunt: it fires at what comes within reach and walks up to nothing.
+    let walk = if crate::caution::ON { MARGIN } else { HUNT };
     // An order to fire at an enemy takes the commander after it for as long as it lives. One whose enemy has left
     // the reach or the player's sight, or has led the commander too far from its base, is withdrawn by sending the
     // commander home.
     if LEASH > 0 {
         let chased = commander.order_target().filter(|t| t.owner() != slot && !me.allied_with(t.owner()));
-        if chased.is_some_and(|t| !sight::visible(t) || !within(at, place(t), range + if leashed { MARGIN } else { HUNT })) {
+        if chased.is_some_and(|t| !sight::visible(t) || !within(at, place(t), range + if leashed { MARGIN } else { walk })) {
             game::order_move(commander, army::world_pos(home));
             return;
         }
@@ -235,7 +237,7 @@ fn dgun(slot: u32, world: &World, f: &Field) {
         return;
     }
     // At will, only armed enemies are fired at; a few of them are walked up to, a wave is not.
-    let reach = range + if level().dgun >= 3 && !leashed && threat * HUNT_DANGER < health { HUNT } else { MARGIN };
+    let reach = range + if level().dgun >= 3 && !leashed && threat * HUNT_DANGER < health { walk } else { MARGIN };
     let blast = f
         .foes()
         .filter(|foe| foe.commander)
