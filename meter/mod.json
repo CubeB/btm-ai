@@ -5,5 +5,5 @@
   "description": "Writes each death, and where the commanders are, for measure.py and commander.py. It is no part of the mod.",
   "requires": {"hooks": 1, "lua": 1},
   "parts": [{"kind": "lua", "name": "meter.lua"}],
-  "hooks": [{"hook": "UnitDestroyed", "part": "meter.lua"}, {"hook": "GameFrame", "part": "meter.lua"}]
+  "hooks": [{"hook": "UnitDestroyed", "part": "meter.lua"}, {"hook": "GameFrame", "part": "meter.lua"}, {"hook": "UnitCreated", "part": "meter.lua"}, {"hook": "UnitFinished", "part": "meter.lua"}]
 }

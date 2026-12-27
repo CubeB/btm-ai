@@ -19,6 +19,9 @@ const HUNT_DANGER: f32 = crate::knob::knob!("HUNT_DANGER", 450);
 /// left its reach is withdrawn (0: neither).
 const LEASH: i32 = crate::knob::knob!("LEASH", 30) as i32;
 
+/// Whether the commander walks up to an enemy at its base (`COM_WALK`).
+const WALK: bool = crate::knob::knob!("COM_WALK", 1) != 0.0;
+
 /// How many of the player's fighting units, and of the enemy's units near them, are looked at in a pass.
 const FIGHTERS: usize = 256;
 pub const FOES: usize = 256;
@@ -215,8 +218,9 @@ fn dgun(slot: u32, world: &World, f: &Field) {
     let (cell, home) = (commander.cell(), world.home);
     let far_home = (cell.x - home.x).abs().max((cell.y - home.y).abs());
     let leashed = LEASH > 0 && far_home > LEASH;
-    // With `caution` it does not hunt: it fires at what comes within reach and walks up to nothing.
-    let walk = if crate::caution::ON { MARGIN } else { HUNT };
+    // With `caution` it does not hunt: it walks up to what has come to its base and to nothing beyond `LEASH`, and with
+    // `COM_WALK` 0 to nothing at all.
+    let walk = if crate::caution::ON && !WALK { MARGIN } else { HUNT };
     // An order to fire at an enemy takes the commander after it for as long as it lives. One whose enemy has left
     // the reach or the player's sight, or has led the commander too far from its base, is withdrawn by sending the
     // commander home.

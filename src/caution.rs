@@ -14,6 +14,7 @@
 use crate::army::{self, World};
 use crate::game::{self, Cell, Player, Unit};
 use crate::knob::knob;
+use crate::level::fog;
 use crate::sight;
 
 pub const ON: bool = knob!("CAUTION", 1) != 0.0;
@@ -25,6 +26,12 @@ const BEYOND: i32 = 6;
 const ROAM: i32 = knob!("ROAM", 64) as i32;
 /// Within this many cells of its start no enemy building keeps the commander off.
 const AT_HOME: i32 = knob!("AT_HOME", 20) as i32;
+/// The two halves apart: what the plan is refused as it chooses (`CAUTION_PLAN`), and the look at the orders at the end
+/// of a turn (`CAUTION_PASS`).
+const PLAN: bool = knob!("CAUTION_PLAN", 1) != 0.0;
+const PASS: bool = knob!("CAUTION_PASS", 1) != 0.0;
+/// Whether a start never looked at counts as an enemy's base (`CAUTION_GUESS`).
+const GUESS: bool = knob!("CAUTION_GUESS", 1) != 0.0;
 /// The cells beyond the blast of a commander's death that it keeps from the enemy commander.
 const COM_CLEAR: i32 = 6;
 
@@ -46,6 +53,19 @@ fn home() -> Cell {
     unsafe { *(&raw const HOME) }
 }
 
+/// With limited sight: the start positions that may be an enemy's and that the player has never looked at. Each
+/// counts as an enemy building until it has been seen: one far enough from the player's own start, with no unit of the
+/// player or of an ally by it.
+fn unlooked(slot: u32) -> impl Iterator<Item = Cell> {
+    let (home, me, now) = (home(), Player::of_slot(slot), game::ticks());
+    let ours = move |at: Cell| {
+        (0..10).filter(|&s| s == slot || me.allied_with(s)).any(|s| Player::of_slot(s).units().any(|u| !u.def().mobile() && span(u.cell(), at) < KEEP_OFF))
+    };
+    game::start_positions()
+        .take(if GUESS && fog() { 32 } else { 0 })
+        .filter(move |&at| span(at, home) > AT_HOME + KEEP_OFF && sight::seen_ago(slot, at, now).is_none() && !ours(at))
+}
+
 /// How near the straight way from `a` to `b` comes to `p`.
 fn nearest(a: Cell, b: Cell, p: Cell) -> i32 {
     let (dx, dy) = ((b.x - a.x) as f32, (b.y - a.y) as f32);
@@ -60,6 +80,11 @@ fn nearest(a: Cell, b: Cell, p: Cell) -> i32 {
 /// nearer an enemy's building than to its own start, and by no way that passes an enemy's base or commander. A way
 /// that leads out of one it is in already is open.
 pub fn allowed(commander: Unit, to: Cell) -> bool {
+    !PLAN || open(commander, to)
+}
+
+/// `allowed`, whatever `CAUTION_PLAN` says.
+fn open(commander: Unit, to: Cell) -> bool {
     let home = home();
     if !ON {
         return true;
@@ -90,20 +115,22 @@ pub fn allowed(commander: Unit, to: Cell) -> bool {
             return false;
         }
     }
-    true
+    // A place nearer such a start than the player's own, or a way by it.
+    !unlooked(slot).any(|start| (far > AT_HOME && span(to, start) < far) || nearest(at, to, start) < KEEP_OFF.min(span(at, start) - 1))
 }
 
 /// Whether the commander stands in an enemy's base.
 fn inside(commander: Unit) -> bool {
     let (at, home) = (commander.cell(), home());
     span(at, home) > AT_HOME
-        && sight::enemy(commander.owner()).any(|k| !k.def.mobile() && span(at, k.cell) < KEEP_OFF.max(if k.def.armed() { k.def.steady_range() / 16 + BEYOND } else { 0 }))
+        && (sight::enemy(commander.owner()).any(|k| !k.def.mobile() && span(at, k.cell) < KEEP_OFF.max(if k.def.armed() { k.def.steady_range() / 16 + BEYOND } else { 0 }))
+            || unlooked(commander.owner()).any(|start| span(at, start) < KEEP_OFF))
 }
 
 /// The end of a player's turn: a commander that stands in an enemy's base, or whose order takes it where it may not
 /// go, is sent home.
 pub fn pass(slot: u32, world: &World) {
-    if !ON {
+    if !ON || !PASS {
         return;
     }
     let Some(commander) = Player::of_slot(slot).units().find(|u| u.def().is_commander() && !u.unfinished()) else { return };
@@ -113,7 +140,7 @@ pub fn pass(slot: u32, world: &World) {
     if goal.is_some_and(|to| to == world.home) {
         return;
     }
-    let strays = goal.is_some_and(|to| span(to, world.home) >= span(commander.cell(), world.home).min(AT_HOME) && !allowed(commander, to));
+    let strays = goal.is_some_and(|to| span(to, world.home) >= span(commander.cell(), world.home).min(AT_HOME) && !open(commander, to));
     if strays || inside(commander) {
         game::order_move(commander, army::world_pos(world.home));
     }
