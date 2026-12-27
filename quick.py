@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """A quick test of a build of the mod against another: one or two minutes, one table.
 
-    python quick.py BASE [NEW]        BASE and NEW are git refs, or `.` for the source as it is (NEW's default)
+    python quick.py BASE [NEW]        BASE and NEW are git refs, or `.` for the source as it is (NEW's default),
+                                      each with knobs if wanted: .+OPENING_ENERGY=4,ENERGY_LEAD=2
     options: --maps "A;B" --ticks N --jobs N --level L --seeds 1,2 --keep NAME
 
 Each map is played head to head, NEW in both seats and as ARM and CORE. Both are built with DEBUG (the stack) and
@@ -40,14 +41,16 @@ STACK = re.compile(r"report tick \d+ player (\d+) debug(?: -?\d+){16} stack (\d+
 COST = re.compile(r"cost: AI Plus: (.*) steps a tick on average, (.*) at most")
 
 
-def build(ref):
-    """The mod folders of a ref, one for each seat."""
+def build(what):
+    """The mod folders of a ref, one for each seat. `REF+NAME=VALUE,...` builds it with knobs set."""
+    ref, _, knobs = what.partition("+")
+    knobs = dict(k.split("=", 1) for k in knobs.split(",") if k)
     if ref == ".":
         source, name = ROOT, "tree"
     else:
         name = subprocess.run(["git", "rev-parse", "--short", ref], cwd=ROOT, capture_output=True, text=True, check=True).stdout.strip()
         source = os.path.join(OUT, "src", name)
-    built = os.path.join(OUT, "builds", name)
+    built = os.path.join(OUT, "builds", name + "".join(f"-{k}={v}" for k, v in knobs.items()))
     if ref != "." and os.path.exists(os.path.join(built, "1", "mod.json")):
         return built
     if source != ROOT:
@@ -56,7 +59,7 @@ def build(ref):
         tar = subprocess.run(["git", "archive", ref], cwd=ROOT, capture_output=True, check=True).stdout
         subprocess.run(["tar", "-x"], cwd=source, input=tar, check=True)
     for seat in (0, 1):
-        env = dict(os.environ, KNOB_PLAYERS=str(1 << seat), KNOB_DEBUG="1", KNOB_LOG_ALL="1", CARGO_BUILD_JOBS="4")
+        env = dict(os.environ, KNOB_PLAYERS=str(1 << seat), KNOB_DEBUG="1", KNOB_LOG_ALL="1", CARGO_BUILD_JOBS="4", **{f"KNOB_{k}": v for k, v in knobs.items()})
         folder = os.path.relpath(os.path.join(built, str(seat)), source).replace(os.sep, "/")
         done = subprocess.run(["sh", "build.sh", folder], cwd=source, env=env, capture_output=True, text=True)
         if done.returncode:
@@ -158,6 +161,7 @@ def main():
     p.add_argument("--ticks", type=int, default=27000)
     p.add_argument("--jobs", type=int, default=5)
     p.add_argument("--level", default="Hard")
+    p.add_argument("--base-level", help="the level of BASE, where it differs from NEW's")
     p.add_argument("--seeds", default="1")
     p.add_argument("--keep", default="last", help="the run's folder in results/quick")
     p.add_argument("--core", help="the match runner (or CORE); else BTM/core/target/release/core")
@@ -185,7 +189,8 @@ def main():
         # The mods in the order of their slots: the build of slot 0 first, so that the costs come in that order.
         folders = [os.path.join(new if slot == seat else base, str(slot)) for slot in (0, 1)]
         cmd = [core, "play", "--game", game, stem + ".txt", "--out", stem + ".out"]
-        cmd += ["--mod-dir", folders[0], "--mod-setting", f"1:level={a.level}", "--mod-dir", folders[1], "--mod-setting", f"2:level={a.level}"]
+        levels = [a.level if slot == seat else a.base_level or a.level for slot in (0, 1)]
+        cmd += ["--mod-dir", folders[0], "--mod-setting", f"1:level={levels[0]}", "--mod-dir", folders[1], "--mod-setting", f"2:level={levels[1]}"]
         cmd += ["--mod-dir", os.path.join(ROOT, "referee"), "--mod-setting", f"3:every={EVERY}", "--mod-setting", "3:units=1", "--mod-dir", os.path.join(ROOT, "meter")]
         with open(stem + ".log", "w", encoding="utf-8") as log:
             subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, CORE_NOPRES="1", CORE_COSTS="1"), cwd=ROOT)
