@@ -21,7 +21,8 @@ use crate::knob::knob;
 
 /// Whether the player builds the second tier.
 pub const ON: bool = knob!("TIER2", 0) != 0.0;
-/// Whether the advanced factory makes fighting units once its constructor stands, as any factory does. Without it
+/// Whether the advanced factory makes fighting units while no constructor is wanted of it (once its constructor
+/// stands, or while one would not be begun), as any factory does. Without it
 /// the factory makes its one constructor and then stands idle, and the metal the better extractors give has
 /// nowhere to go.
 pub const UNITS: bool = knob!("TIER2_UNITS", 1) != 0.0;
@@ -420,7 +421,7 @@ pub fn produce(factory: Unit) -> Option<Option<u32>> {
     let constructor = makes_advanced(factory.def())?;
     let found = seen();
     let wanted = found.constructors == 0 && found.quiet && !found.ahead && !found.broken;
-    if UNITS && !(wanted && found.constructors == 0) {
+    if UNITS && !wanted {
         // It makes what the plan would have any factory make.
         return None;
     }
