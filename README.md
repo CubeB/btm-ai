@@ -1440,6 +1440,14 @@ first tier holds; where the extractors are being raided there is not the metal f
 matches) the mod built an advanced lab, its constructor and mohos, without a fault. Recorded and replayed (two maps,
 45000 ticks, both seats the mod) the sync hashes were all equal.
 
+**Flak** (2026-12-27). Once the enemy has had `HEAVY_AIR` (600) metal of armed aircraft at once, the player keeps up
+to `AA_HEAVY` (1.5) times the anti-air units and towers, begins the second tier from `TIER2_AIR_INCOME` (10), and the
+advanced constructor builds up to `FLAK_TOWERS` (4) of its anti-air tower, ARM's and CORE's flak by what it does, not
+by its name. It has not been shown to help. Against the build without it, both under the sparring mod's second-tier
+bombers (`--spar`): 3 won, 43 lost, 18 not ended of 64 with it, 3, 41 and 20 without (one Phoenix each three minutes,
+to four); flak stood in 9 of the 64. With a heavier raid, 0 and 23 of 32 against 1 and 22. The second tier is mostly
+not reached while bombed. Without such aircraft it plays the same, match for match (64 matches).
+
 ## Where the builders' time goes
 
 The mod against itself on four maps (seed 1, both players, ten minutes), by the builders' account (`AUDIT`), from
