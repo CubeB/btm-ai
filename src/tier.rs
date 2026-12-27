@@ -60,9 +60,6 @@ const SAVE: f32 = knob!("TIER2_SAVE", 0);
 const SAVE_MOST: f32 = 0.8;
 /// Whether the plan keeps one constructor more while one of its own builds the advanced factory.
 const SPARE: bool = knob!("TIER2_SPARE", 0) != 0.0;
-/// Against heavy aircraft (`air::heavy`) the second tier is begun from this much metal a second: its flak is the
-/// answer to them.
-const AIR_INCOME: f32 = knob!("TIER2_AIR_INCOME", 10);
 /// The metal a second coming in from which the advanced constructor builds its energy building for metal makers,
 /// where that pays back sooner than the next better extractor.
 const FUSION: f32 = knob!("TIER2_FUSION", 20);
@@ -342,8 +339,7 @@ pub fn no_deposit(builder: Unit, memory: &mut super::Memory, now: u32) {
 /// Whether the first tier is running and the player is left alone: the time to begin the second.
 fn ready(memory: &super::Memory, c: &Census, world: &World, now: u32) -> bool {
     let no_deposit = memory.tier.no_deposit.is_some_and(|tick| now.wrapping_sub(tick) < NO_DEPOSIT_TICKS);
-    let income = if crate::air::heavy() { AIR_INCOME.min(INCOME) } else { INCOME };
-    let plenty = (c.extractors >= EXTRACTORS || no_deposit) && memory.tier.income >= income;
+    let plenty = (c.extractors >= EXTRACTORS || no_deposit) && memory.tier.income >= INCOME;
     let stalled = STALL_TICKS > 0 && now >= STALL_AFTER && now.wrapping_sub(memory.tier.peak_at) >= STALL_TICKS;
     let stalled = stalled && (c.extractors >= STALL_EXTRACTORS || no_deposit) && memory.tier.income >= STALL_INCOME;
     let running = (plenty || stalled) && c.factories > 0 && c.fighters >= FIGHTERS;
@@ -573,13 +569,6 @@ fn work(builder: Unit, player: Player, memory: &mut super::Memory, c: &Census, w
     // A building of the second tier that stands unfinished is its own, or that of the constructor before it.
     if let Some(unfinished) = seen().project.filter(|p| !p.def().mobile()) {
         if game::order_help(builder, unfinished) {
-            return 0.0;
-        }
-    }
-    // Flak against heavy aircraft comes before what only grows the economy, enemy about or not.
-    if let Some((kind, around)) = crate::air::flak(builder, world) {
-        if let Some(at) = super::base_site(Def::of_kind(kind), around, builder, player, memory, now) {
-            order(builder, kind, at, Want::Tower, memory, now);
             return 0.0;
         }
     }
