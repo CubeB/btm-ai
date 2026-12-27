@@ -11,6 +11,7 @@
 mod air;
 mod army;
 mod audit;
+mod caution;
 mod energy;
 mod fight;
 mod game;
@@ -134,6 +135,7 @@ fn pass(player: u32, s: &mut PlayerState) {
         sight::update(player, now);
     }
     let world = army::look(player, home, s.army.stuck());
+    caution::begin(world.home);
     air::look(player, &mut s.air, &world);
     plan::sea::look(player, &mut s.sea, &world, s.army.stuck(), now);
     army::navy(plan::sea::navy());
@@ -144,6 +146,8 @@ fn pass(player: u32, s: &mut PlayerState) {
     plan::sea::pass(player, &mut s.sea, &world, now);
     sight::scout(player, &world);
     fight::pass(player, &world);
+    // The commander: whatever the parts above ordered it to do, it does not go into an enemy's base.
+    caution::pass(player, &world);
     sight::trace(player);
     air::trace(&s.air);
     plan::sea::trace(&s.sea, &world);

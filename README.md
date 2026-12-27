@@ -1470,6 +1470,15 @@ raider here is the mod itself, which keeps its bombers from what anti-air covers
 off, which a person with bombers need not be. Without a raid it plays no worse: 14 won, 13 lost, 37 not ended against
 the build before, and 59 won, none lost of 64 against the game's own AI.
 
+**The commander stays on its own side** (`CAUTION`, not measured). It is given no work and no quarry in an enemy's
+base or by a straight way through one (`KEEP_OFF` 32 cells from a building), goes no farther than `ROAM` 64 cells from
+its start, does not walk up to what it D-guns, and backs off from an enemy commander beyond the blast of a death
+(`FLEE` 6). `commander.py` with `--meter` counts where it went and how it died.
+
+**Pressure through the change to the second tier** (`TIER2_PRESS`, not measured). The first tier's factories go on while
+a building of the second is going up, waves wait half as long meanwhile, and while the player's chance is below
+`TIER2_PRESS_CHANCE` no first-tier builder helps with that building.
+
 ## Where the builders' time goes
 
 The mod against itself on four maps (seed 1, both players, ten minutes), by the builders' account (`AUDIT`), from

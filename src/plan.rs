@@ -803,6 +803,10 @@ fn extractor_site_within(def: Def, builder: Unit, reach: i32, open: bool, memory
     let mut best: Option<(u32, u32, Cell)> = None;
     looked.listed = count;
     for &(dist, at) in &near[..count] {
+        // The commander takes no deposit that would lead it into an enemy's base (`caution`).
+        if builder.def().is_commander() && !crate::caution::allowed(builder, at) {
+            continue;
+        }
         if let Some(metal) = def.site_metal(at) {
             let score = metal * EXTRACTOR_WALK / (EXTRACTOR_WALK + dist as u32);
             if metal > 0 {
@@ -1056,7 +1060,7 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
                 base_site(def, if afield { builder.cell() } else { home }, builder, player, memory, now)
             }
         };
-        if let Some(at) = site {
+        if let Some(at) = site.filter(|&at| !builder.def().is_commander() || crate::caution::allowed(builder, at)) {
             game::order_build(builder, kind, at);
             let (first, size) = claim(at, def);
             let foot = def.footprint();
@@ -1135,6 +1139,11 @@ pub fn best_of(factory: Unit, test: impl Fn(Def) -> bool, rating: impl Fn(&Offer
         }
     }
     pick.map(|(offer, _)| offer)
+}
+
+/// Whether the player is changing to the second tier (`tier::changing`).
+pub fn changing() -> bool {
+    tier::changing()
 }
 
 /// What one of a factory's offers is worth: its type, and the marks a rolled unit has.
@@ -1226,7 +1235,7 @@ fn distance(a: Cell, b: Cell) -> i32 {
 /// 2100 to 3000 of its health; the mod's, with 2540 to 3000, had been sent home from it 5, 4 and 5 seconds before,
 /// and home lay past the enemy commander or was where that was going. The two closed from 24 cells to 9, 6 and 10,
 /// the mod's commander died in one tick, and the enemy's in the next.
-const FLEE: i32 = knob!("FLEE", 0) as i32;
+const FLEE: i32 = knob!("FLEE", if crate::caution::ON { 6 } else { 0 }) as i32;
 /// How far the commander walks away at a time, in cells; how often it is sent on, in ticks; and how many cells
 /// farther off than it keeps the enemy commander must be before it goes back to work.
 const FLEE_STEP: i32 = 16;
@@ -1385,7 +1394,8 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             if !busy {
                 // Nothing to build: the nearest building that is not finished is helped along. (Second tier: but not
                 // the one that is waiting for its share of the metal.)
-                let near = |u: &Unit| (HELP_REACH == 0 || distance(u.cell(), builder.cell()) <= HELP_REACH) && !memory.barred(u.cell(), builder.kind()) && !tier::left_alone(*u, player);
+                let open = |u: &Unit| !builder.def().is_commander() || crate::caution::allowed(builder, u.cell());
+                let near = |u: &Unit| (HELP_REACH == 0 || distance(u.cell(), builder.cell()) <= HELP_REACH) && !memory.barred(u.cell(), builder.kind()) && !tier::left_alone(*u, player) && open(u);
                 let nearest = c.unfinished.iter().filter(near).min_by_key(|u| distance(u.cell(), builder.cell()));
                 if let Some(unfinished) = nearest {
                     if game::order_help(builder, unfinished) {

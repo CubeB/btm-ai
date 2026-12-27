@@ -650,7 +650,9 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     // After a wave came home, the next leaves with the units that stand at the rally point (the ones that came home
     // among them), not with all that live: those still on their way would be sent out again before they arrived.
     let ready = if memory.regroup { waiting } else { all };
-    if !memory.attacking && !ended && !losing && (ready >= WAVE_SIZE || (ready >= WAVE_LEAST && now.wrapping_sub(memory.since) >= PATIENCE)) {
+    // While the player changes to the second tier a smaller wave leaves sooner, so that the enemy is not left alone.
+    let patience = if crate::plan::changing() { PATIENCE / 2 } else { PATIENCE };
+    if !memory.attacking && !ended && !losing && (ready >= WAVE_SIZE || (ready >= WAVE_LEAST && now.wrapping_sub(memory.since) >= patience)) {
         memory.attacking = true;
         memory.regroup = false;
         memory.fought = me.fought();
