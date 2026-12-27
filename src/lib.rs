@@ -20,6 +20,7 @@ mod level;
 mod plan;
 mod raid;
 mod roulette;
+mod scout;
 mod sight;
 mod terrain;
 
@@ -41,9 +42,10 @@ struct PlayerState {
     army: army::Memory,
     air: air::Memory,
     sea: plan::sea::Memory,
+    scout: scout::Memory,
 }
 
-const NO_PLAYER: PlayerState = PlayerState { plan: plan::NO_MEMORY, army: army::NO_MEMORY, air: air::NO_MEMORY, sea: plan::sea::NO_MEMORY };
+const NO_PLAYER: PlayerState = PlayerState { plan: plan::NO_MEMORY, army: army::NO_MEMORY, air: air::NO_MEMORY, sea: plan::sea::NO_MEMORY, scout: scout::NO_MEMORY };
 static mut STATE: PlayerState = NO_PLAYER;
 
 const KEPT: usize = size_of::<PlayerState>();
@@ -85,6 +87,7 @@ fn begin() {
     game::begin();
     audit::clear();
     sight::begin();
+    scout::begin();
     army::begin();
     air::begin();
     plan::begin();
@@ -137,7 +140,9 @@ fn pass(player: u32, s: &mut PlayerState) {
     air::look(player, &mut s.air, &world);
     plan::sea::look(player, &mut s.sea, &world, s.army.stuck(), now);
     army::navy(plan::sea::navy());
+    scout::pass(player, &mut s.scout, &world, |unit| s.army.in_wave(unit), now);
     plan::pass(player, &mut s.plan, &world, now);
+    scout::commit(&mut s.scout, now);
     raid::pass(player, &s.army, &world, now);
     army::pass(player, &mut s.army, &world, now);
     air::pass(player, &mut s.air, &world);

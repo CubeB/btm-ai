@@ -158,9 +158,11 @@ const EYES_AT: usize = room(KINDS_AT + 2 * crate::roulette::KINDS);
 const FOES_AT: usize = room(EYES_AT + crate::sight::EYES * size_of::<crate::sight::Eye>());
 const THREATS_AT: usize = room(FOES_AT + crate::fight::FOES * size_of::<crate::fight::Foe>());
 const GIVEN_AT: usize = room(THREATS_AT + crate::raid::THREATS * size_of::<crate::raid::Threat>());
-const SIZE: usize = GIVEN_AT + crate::game::ORDERS * size_of::<crate::game::Given>();
+const SEEN_AT_AT: usize = room(GIVEN_AT + crate::game::ORDERS * size_of::<crate::game::Given>());
+const SQUARES: usize = 10 * crate::sight::GRID * crate::sight::GRID;
+const SIZE: usize = SEEN_AT_AT + 2 * SQUARES;
 /// The bytes `mod.json` asks for (`store`): enough for every build.
-const STORE: usize = 131072;
+const STORE: usize = 196608;
 const _: () = assert!(SIZE <= STORE);
 
 pub const AREAS: Table<u8> = Table::new(AREAS_AT, BLOCKS);
@@ -168,6 +170,8 @@ pub const SEAS: Table<u16> = Table::new(SEAS_AT, BLOCKS);
 pub const WAYS: Table<u8> = Table::new(WAYS_AT, BLOCKS / 2);
 pub const CONTACTS: Table<crate::sight::Contact> = Table::new(CONTACTS_AT, crate::sight::CONTACTS);
 pub const KINDS: Table<u16> = Table::new(KINDS_AT, crate::roulette::KINDS);
+/// When each player's units last saw each square of the map, in seconds and one more (`sight.rs`).
+pub const SEEN_AT: Table<u16> = Table::new(SEEN_AT_AT, SQUARES);
 
 // Tables of the pass in hand. They keep nothing: they are here because the window (`WINDOW`) has no room for them.
 pub const EYES: Table<crate::sight::Eye> = Table::new(EYES_AT, crate::sight::EYES);
@@ -178,7 +182,7 @@ pub const GIVEN: Table<crate::game::Given> = Table::new(GIVEN_AT, crate::game::O
 /// The mod's window: its data, and then its stack, which begins at the window's end in every call.
 const WINDOW: u32 = 32768;
 /// The most the data may take of it: `pack.py` checks it.
-const DATA: u32 = 15360;
+const DATA: u32 = 16384;
 
 /// The window's part that is the stack's.
 fn stack() -> (u32, u32) {

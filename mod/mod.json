@@ -13,8 +13,8 @@
     {"hook": "AllowComputerPlay", "part": "ai_plus.wasm", "export": "allow_computer_play"}
   ],
   "settings": [
-    {"name": "level", "type": "choice", "choices": ["Easy", "Normal", "Fair", "Hard"], "default": "Hard"}
+    {"name": "level", "type": "choice", "choices": ["Easy", "Normal", "Fair", "Hard", "All-seeing"], "default": "Hard"}
   ],
   "sends": [288, 289, 352],
-  "store": 131072
+  "store": 196608
 }

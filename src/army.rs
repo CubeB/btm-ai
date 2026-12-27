@@ -17,7 +17,7 @@ use crate::game::{self, Cell, Def, Player, Unit};
 use crate::{sight, terrain};
 
 /// The size of the army that leaves as a wave.
-const WAVE_SIZE: u32 = crate::knob::knob!("WAVE_SIZE", 6) as u32;
+pub(crate) const WAVE_SIZE: u32 = crate::knob::knob!("WAVE_SIZE", 6) as u32;
 /// After this long gathering a smaller army leaves too, in ticks (2 minutes), if it has at least `WAVE_LEAST`.
 const PATIENCE: u32 = crate::knob::knob!("PATIENCE", 3600) as u32;
 pub(crate) const WAVE_LEAST: u32 = crate::knob::knob!("WAVE_LEAST", 3) as u32;
@@ -310,7 +310,7 @@ const ARMED_SEEN: usize = 128;
 /// ways (`terrain::ways_at`) and that is not under water, and the land is split only when there is none. Without it,
 /// and for a player the sea parts from its enemy (`seaborne`), the target is the nearest building of all, and the
 /// land is split when the first survey says that one is.
-const WALK_TARGET: bool = crate::knob::knob!("WALK_TARGET", 1) != 0.0;
+pub(crate) const WALK_TARGET: bool = crate::knob::knob!("WALK_TARGET", 1) != 0.0;
 /// Whether the player of the pass in hand has had a target its ground units could walk to, and whether it had a navy at its
 /// last pass (`navy`); and whether it is parted from its enemy by the sea.
 static mut BEFORE: [bool; 2] = [false; 2];
@@ -336,6 +336,17 @@ pub fn seaborne() -> bool {
     unsafe { SEABORNE }
 }
 
+/// Sea: notes whether the player of the pass in hand has a target its ground units can walk to now, and says whether it
+/// is parted from its enemy by the sea (`seaborne`).
+pub(crate) fn parted(walks: bool) -> bool {
+    // SAFETY: the module runs on one thread.
+    unsafe {
+        BEFORE[0] |= walks;
+        SEABORNE = BEFORE[1] && !BEFORE[0];
+        SEABORNE
+    }
+}
+
 /// Sea: notes whether a player has a navy, once the sea arm has looked, for the player's next pass.
 pub fn navy(has: bool) {
     // SAFETY: the module runs on one thread.
@@ -355,7 +366,7 @@ const BASE_BLOCKS: i32 = crate::knob::knob!("BASE_BLOCKS", 4) as i32;
 /// make them, and while it has none the ground around the middle of its base. (Not the middle alone: a commander may
 /// start on a ledge that it walks off and a tank does not, and the factory is then built below it.) None where there
 /// is no such survey.
-fn afoot(me: Player, home: Cell) -> Option<u64> {
+pub(crate) fn afoot(me: Player, home: Cell) -> Option<u64> {
     let walker = |def: Def| is_fighter(def) && !def.flies() && !terrain::crosses(def);
     let mut areas = 0;
     for factory in me.units().filter(|u| !u.def().mobile() && u.def().is_builder() && u.def().builds().map(Def::of_kind).any(walker)) {
@@ -370,7 +381,7 @@ fn afoot(me: Player, home: Cell) -> Option<u64> {
 /// Whether ground units that set out from the areas `afoot` can walk to a cell: the first survey joins the base and
 /// the cell, and the survey of the ways, where there is one, has the cell in one of those areas. Each survey errs
 /// only by joining what is apart (the second where small areas share a number), so both are asked.
-fn walks(afoot: Option<u64>, home: Cell, to: Cell) -> bool {
+pub(crate) fn walks(afoot: Option<u64>, home: Cell, to: Cell) -> bool {
     terrain::joined(home, to) && afoot.is_none_or(|areas| terrain::ways_at(to, 1).is_some_and(|at| at & areas != 0))
 }
 
@@ -482,13 +493,7 @@ pub fn look(slot: u32, home: Cell, stuck: bool) -> World {
         let walk = walk_building.or(walk_any.filter(|&(d, _)| dry_building.is_none() || d > DEFEND)).filter(|_| !stuck);
         // Sea: but a player the sea parts from its enemy (`seaborne`) is left the target as it was, the nearest
         // building, afloat or under water as it may be: its ships go by it.
-        // SAFETY: the module runs on one thread.
-        let parted = unsafe {
-            BEFORE[0] |= walk.is_some();
-            SEABORNE = BEFORE[1] && !BEFORE[0];
-            SEABORNE
-        };
-        if !parted {
+        if !parted(walk.is_some()) {
             split = stuck || (walk.is_none() && target.is_some());
             target = walk.or(dry_building).or(dry_any).map(|(_, u)| u).or(target);
         }
@@ -578,8 +583,9 @@ pub fn world_pos(cell: Cell) -> [i32; 3] {
 /// cannot attack it (an anti-air unit sent at a building) goes along.
 fn strike(unit: Unit, enemy: Unit) {
     // Sight: the enemy is where the player takes it to be.
-    if !game::order_attack_unit(unit, enemy) && distance(unit.cell(), sight::cell(unit.owner(), enemy)) > ESCORT {
-        game::order_move(unit, enemy.pos());
+    if !sight::attack(unit.owner(), unit, enemy) && distance(unit.cell(), sight::cell(unit.owner(), enemy)) > ESCORT {
+        // Sight: to where the enemy is taken to be.
+        game::order_move(unit, if fog() { world_pos(sight::cell(unit.owner(), enemy)) } else { enemy.pos() });
     }
 }
 
@@ -594,7 +600,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     // The units that go in a wave: where the land is split, those that cross the water; elsewhere those on the ground.
     let goes = |def: Def| if world.split { terrain::crosses(def) } else { !def.flies() };
     // Air arm: bombers and anti-air units are not the army's to order (`air::keeps`), nor are the raiders (`raid::holds`).
-    let army = || me.units().filter(|u| is_fighter(u.def()) && !u.unfinished() && !crate::air::keeps(u.def(), world) && !crate::raid::holds(slot, *u));
+    let army = || me.units().filter(|u| is_fighter(u.def()) && !u.unfinished() && !crate::air::keeps(u.def(), world) && !crate::raid::holds(slot, *u) && !crate::scout::holds(*u));
     // What the army has to send: all of it, the wave, and the units at the rally point that are not of the wave.
     let (mut all, mut wave, mut waiting) = (0, 0, 0);
     for unit in army().filter(|u| goes(u.def())) {

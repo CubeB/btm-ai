@@ -8,7 +8,7 @@
 //! they read before.
 
 use crate::army::{self, World};
-use crate::keep::{CONTACTS as CONTACTS_KEPT, EYES as EYES_SEEN};
+use crate::keep::{CONTACTS as CONTACTS_KEPT, EYES as EYES_SEEN, SEEN_AT};
 use crate::game::{self, Cell, Def, Player, Unit};
 use crate::level::fog;
 use crate::terrain;
@@ -31,12 +31,17 @@ pub const EYES: usize = 512;
 /// Unit numbers marked in a pass.
 const MARKS: usize = 8192;
 /// The map is looked over in squares, at most this many a side, each at least `SQUARE` cells wide: about what a unit
-/// in the middle of one sees of it. What is looked at in a square is where an extractor would stand: its cell with
-/// the most metal, as a player knows from the map.
-const GRID: usize = 24;
+/// in the middle of one sees of it. A square is seen when its middle is in the sight of one of the player's units, and
+/// when it last was is kept (`keep::SEEN_AT`). What a bomber or a raider goes to look at in a square is where an
+/// extractor would stand: its cell with the most metal, as a player knows from the map.
+pub const GRID: usize = 24;
 const SQUARE: i32 = 24;
-/// The squares are looked at in rounds of this long, in ticks (four minutes): a square is looked at once in a round.
+/// A raider or a bomber does not go to look at a square seen no longer ago than this, in ticks (four minutes).
 const LOOK_AGAIN: u32 = 7200;
+/// A building of an enemy this near a start position, in cells, is taken for one of the base that began there.
+const BASE: i32 = 48;
+/// With nothing of an enemy known, the army goes to a start position only after this tick (`scout`).
+const MARCH_AFTER: u32 = crate::knob::knob!("FOG_MARCH", 0) as u32;
 
 /// What a contact is known to be.
 const MOBILE: u8 = 1;
@@ -101,31 +106,24 @@ fn sight() -> &'static mut Eyes {
     unsafe { &mut *(&raw mut SIGHT) }
 }
 
-/// What is kept from pass to pass, but for the contacts.
+/// What is kept from pass to pass, but for the contacts and when each square was seen.
 #[derive(Clone, Copy)]
 struct Store {
-    /// Where each player started, as every player knows: where its commander stood when first looked at.
-    starts: [Option<Cell>; 10],
     /// The type of the commander each player started with, as every player knows from its side; 0 for none.
     commanders: [u16; 10],
-    /// For each player the mod plays for, the starts its army has been to and found empty.
-    looked: [u16; 10],
-    /// For each player the mod plays for, the squares of the map that its units have looked at in this round of
-    /// looking, a bit a square, and when the round began.
-    squares: [[u32; GRID * GRID / 32]; 10],
-    round: [u32; 10],
-    /// For each player the mod plays for, the tick at which it first knew of an enemy building, and one more (`trace`).
-    found: [u32; 10],
+    /// For each player the mod plays for, the start positions of the map that are its own or an ally's, and whether
+    /// that has been worked out.
+    ours: [u32; 10],
+    begun: u16,
+    /// For each player the mod plays for, the start positions it has seen with no building of an enemy by them.
+    empty: [u32; 10],
+    /// For each player the mod plays for, where it takes each enemy's base to be: worked out from the buildings it
+    /// has seen, and never read from the game.
+    bases: [[(i16, i16); 10]; 10],
 }
 
-const NOTHING: Store = Store {
-    starts: [None; 10],
-    commanders: [0; 10],
-    looked: [0; 10],
-    squares: [[0; GRID * GRID / 32]; 10],
-    round: [0; 10],
-    found: [0; 10],
-};
+const NO_BASE: (i16, i16) = (-1, -1);
+const NOTHING: Store = Store { commanders: [0; 10], ours: [0; 10], begun: 0, empty: [0; 10], bases: [[NO_BASE; 10]; 10] };
 static mut STORE: Store = NOTHING;
 
 pub const KEPT: usize = size_of::<Store>();
@@ -177,16 +175,55 @@ fn middle(cell: Cell) -> [i32; 2] {
 }
 
 /// The width of a square of the map in cells, and how many there are across and down.
-fn squares() -> (i32, i32, i32) {
+pub fn squares() -> (i32, i32, i32) {
     let size = game::map_size();
     let side = SQUARE.max((size.x.max(size.y) + GRID as i32 - 1) / GRID as i32);
     (side, ((size.x + side - 1) / side).clamp(1, GRID as i32), ((size.y + side - 1) / side).clamp(1, GRID as i32))
 }
 
-/// The square a cell is in, as its place in a player's bits of `Store::squares`.
-fn square_of(at: Cell) -> usize {
+/// The middle of the square `i` across and `j` down, on the map.
+pub fn square_middle(i: i32, j: i32) -> Cell {
+    let (side, size) = (squares().0, game::map_size());
+    Cell { x: (i * side + side / 2).min(size.x - 2), y: (j * side + side / 2).min(size.y - 2) }
+}
+
+/// The place in `keep::SEEN_AT` of the square a cell is in, for a player.
+fn square_of(slot: u32, at: Cell) -> usize {
     let (side, across, down) = squares();
-    (at.y / side).clamp(0, down - 1) as usize * GRID + (at.x / side).clamp(0, across - 1) as usize
+    slot as usize % 10 * GRID * GRID + (at.y / side).clamp(0, down - 1) as usize * GRID + (at.x / side).clamp(0, across - 1) as usize
+}
+
+/// How long ago, in ticks, the square a cell is in was last seen by the player: none if it never was.
+pub fn seen_ago(slot: u32, at: Cell, now: u32) -> Option<u32> {
+    let second = SEEN_AT.get(square_of(slot, at)) as u32;
+    (second > 0).then(|| now.saturating_sub((second - 1) * 30))
+}
+
+/// Marks the square a place is in as seen now: for one a scout has found no way to, too.
+pub fn mark_seen(slot: u32, at: Cell, now: u32) {
+    SEEN_AT.set(square_of(slot, at), (now / 30 + 1).min(u16::MAX as u32) as u16);
+}
+
+/// The start positions of the map that may be an enemy's: all but the player's own and its allies'.
+pub fn candidates(slot: u32) -> impl Iterator<Item = Cell> {
+    let ours = memory().ours[slot as usize % 10];
+    game::start_positions().take(32).enumerate().filter(move |&(i, _)| ours & (1 << i) == 0).map(|(_, at)| at)
+}
+
+/// Where the enemy's buildings the player knows of stand.
+pub fn buildings(slot: u32) -> impl Iterator<Item = Cell> {
+    contacts(slot).filter(|c| c.flags & (MOBILE | BLIP) == 0).map(|c| c.cell())
+}
+
+/// Where the player takes an enemy's base to be, if it has seen any of it.
+fn base(slot: u32, other: u32) -> Option<Cell> {
+    let (x, y) = memory().bases[slot as usize % 10][other as usize % 10];
+    (x >= 0).then_some(Cell { x: x as i32, y: y as i32 })
+}
+
+/// Whether the square `i` across and `j` down has metal in it.
+pub fn has_metal(i: i32, j: i32) -> bool {
+    deposit(i, j, squares().0).is_some()
 }
 
 /// What there is to look at in the square `i` across and `j` down: its cell with the most metal under it, the one
@@ -290,8 +327,14 @@ pub fn forget_all() {
     // SAFETY: the module runs on one thread.
     unsafe { STORE = NOTHING };
     if fog() {
+        SEEN_AT.fill(0);
         CONTACTS_KEPT.fill(EMPTY);
     }
+}
+
+/// Whether radar shows a unit: not a stealth unit, and not one under water.
+fn radar_shows(unit: Unit) -> bool {
+    !unit.def().stealth() && !unit.submerged()
 }
 
 /// Looks again for a player: the units it sees now are added or brought up to date, and those it knows to be gone are
@@ -303,10 +346,8 @@ pub fn update(slot: u32, now: u32) {
     let e = sight();
     let me = Player::of_slot(slot);
     e.eye_count = 0;
-    if now.wrapping_sub(s.round[slot as usize % 10]) >= LOOK_AGAIN {
-        s.squares[slot as usize % 10] = [0; GRID * GRID / 32];
-        s.round[slot as usize % 10] = now;
-    }
+    let (side, across, down) = squares();
+    let mut looked = [0u32; GRID * GRID / 32];
     for unit in me.units().filter(|u| !u.unfinished()) {
         if e.eye_count == EYES {
             break;
@@ -314,15 +355,41 @@ pub fn update(slot: u32, now: u32) {
         let def = unit.def();
         let at = unit.cell();
         let radar = if unit.switched_on() { cells(def.radar()) } else { 0 };
-        EYES_SEEN.set(e.eye_count, Eye { x: at.x as i16, y: at.y as i16, sight: cells(def.sight()) as u16, radar: radar as u16 });
+        let range = cells(def.sight());
+        EYES_SEEN.set(e.eye_count, Eye { x: at.x as i16, y: at.y as i16, sight: range as u16, radar: radar as u16 });
         e.eye_count += 1;
+        // The squares whose middle it sees.
+        for j in ((at.y - range) / side).max(0)..((at.y + range) / side + 1).min(down) {
+            for i in ((at.x - range) / side).max(0)..((at.x + range) / side + 1).min(across) {
+                if near2(at, square_middle(i, j), range) {
+                    let square = j as usize * GRID + i as usize;
+                    looked[square / 32] |= 1 << (square % 32);
+                }
+            }
+        }
     }
-    // The starts are known from the first look on, as a player knows them from the map.
+    for square in 0..GRID * GRID {
+        if looked[square / 32] & (1 << (square % 32)) != 0 {
+            mark_seen(slot, square_middle((square % GRID) as i32, (square / GRID) as i32), now);
+        }
+    }
+    // The side of each enemy, which a player knows. Where an enemy stands is not read.
     for other in enemies(slot) {
-        if s.starts[other as usize].is_none() {
+        if s.commanders[other as usize] == 0 {
             let commander = Player::of_slot(other).units().find(|u| u.def().is_commander());
-            s.starts[other as usize] = commander.map(Unit::cell);
             s.commanders[other as usize] = commander.map_or(0, |u| u.kind() as u16);
+        }
+    }
+    // The start positions that are the player's own or an ally's: those nearest where its commander and theirs stand
+    // at the first look.
+    if s.begun & (1 << slot) == 0 {
+        s.begun |= 1 << slot;
+        for other in (0..10).filter(|&o| (o == slot || me.allied_with(o)) && Player::of_slot(o).live()) {
+            let Some(at) = Player::of_slot(other).units().find(|u| u.def().is_commander()).map(Unit::cell) else { continue };
+            let nearest = game::start_positions().take(32).enumerate().min_by_key(|&(_, c)| distance(c, at));
+            if let Some((i, _)) = nearest.filter(|&(_, c)| distance(c, at) <= BASE) {
+                s.ours[slot as usize % 10] |= 1 << i;
+            }
         }
     }
     // The units of the table kept for the player, by their numbers: the others seen are new.
@@ -339,7 +406,7 @@ pub fn update(slot: u32, now: u32) {
             continue;
         };
         let (seen, radar) = if unit.cloaked() { (false, false) } else { e.sees(unit.cell()) };
-        if seen || radar {
+        if seen || (radar && radar_shows(unit)) {
             let mut entry = c;
             if seen {
                 entry.flags &= !BLIP;
@@ -360,7 +427,7 @@ pub fn update(slot: u32, now: u32) {
                 continue;
             }
             let (seen, radar) = e.sees(unit.cell());
-            if seen || radar {
+            if seen || (radar && radar_shows(unit)) {
                 add(slot, unit, seen, now);
                 if seen {
                     e.show(unit.number());
@@ -368,8 +435,48 @@ pub fn update(slot: u32, now: u32) {
             }
         }
     }
-    if TRACE && s.found[slot as usize % 10] == 0 && contacts(slot).any(|c| c.flags & (MOBILE | BLIP) == 0) {
-        s.found[slot as usize % 10] = now + 1;
+    bases(slot);
+}
+
+/// Works out from the buildings the player knows of where each enemy's base is taken to be, and which start positions
+/// have been seen with no enemy by them.
+fn bases(slot: u32) {
+    let s = store();
+    let slot = slot as usize % 10;
+    let mut starts = [Cell { x: -1000, y: -1000 }; 32];
+    for (place, at) in starts.iter_mut().zip(game::start_positions()) {
+        *place = at;
+    }
+    // For each enemy, the start position with most of its known buildings by it, and one of its buildings.
+    let mut counts = [[0u16; 32]; 10];
+    let mut any = [NO_BASE; 10];
+    let mut built = 0u32;
+    for c in contacts(slot as u32).filter(|c| c.flags & (MOBILE | BLIP) == 0) {
+        let owner = c.owner as usize % 10;
+        any[owner] = (c.x, c.y);
+        if let Some(i) = (0..32).filter(|&i| distance(starts[i], c.cell()) <= BASE).min_by_key(|&i| distance(starts[i], c.cell())) {
+            counts[owner][i] = counts[owner][i].saturating_add(1);
+            built |= 1 << i;
+        }
+    }
+    for owner in 0..10 {
+        if any[owner] == NO_BASE {
+            // Nothing of it is known: a base that is in sight is no longer taken to be there.
+            let (x, y) = s.bases[slot][owner];
+            if x >= 0 && sight().sees(Cell { x: x as i32, y: y as i32 }).0 {
+                s.bases[slot][owner] = NO_BASE;
+            }
+            continue;
+        }
+        let best = (0..32).max_by_key(|&i| counts[owner][i]).unwrap_or(0);
+        s.bases[slot][owner] = if counts[owner][best] > 0 { (starts[best].x as i16, starts[best].y as i16) } else { any[owner] };
+    }
+    for (i, &start) in starts.iter().enumerate() {
+        if built & (1 << i) != 0 {
+            s.empty[slot] &= !(1 << i);
+        } else if start.x >= 0 && sight().sees(start).0 {
+            s.empty[slot] |= 1 << i;
+        }
     }
 }
 
@@ -510,8 +617,8 @@ pub fn blips(slot: u32) -> impl Iterator<Item = ([i32; 2], bool)> {
 
 /// Where each enemy commander is taken to be by what keeps clear of it, in whole world units, and whether that is a
 /// guess: where it is, with `Level::fog` off. With it on, where it is while it is in sight; out of sight, where it was last
-/// seen if that is not long ago, and as a guess at its start as well, where it stood when the match began and where
-/// it mostly stays, unless the start is in sight and it is not there.
+/// seen if that is not long ago, and as a guess at its base as well, once the player has seen where that is, unless
+/// the base is in sight and it is not there.
 pub fn commanders(slot: u32) -> impl Iterator<Item = (Def, [i32; 2], bool)> {
     let records = (!fog()).then(|| enemy(slot).filter(|k| k.def.is_commander()).map(|k| (k.def, k.place, false)));
     let guessed = fog().then(|| {
@@ -519,62 +626,66 @@ pub fn commanders(slot: u32) -> impl Iterator<Item = (Def, [i32; 2], bool)> {
         enemies(slot).flat_map(move |other| {
             let seen = enemy(slot).filter(|k| k.def.is_commander() && k.unit.owner() == other && k.age <= COMMANDER_WARY).min_by_key(|k| k.age);
             let kind = s.commanders[other as usize] as u32;
-            let start = s.starts[other as usize].filter(|start| kind != 0 && !seen.is_some_and(|k| k.visible) && !sight().sees(*start).0);
-            [seen.map(|k| (k.def, k.place, false)), start.map(|start| (Def::of_kind(kind), middle(start), true))].into_iter().flatten()
+            let home = base(slot, other).filter(|at| kind != 0 && !seen.is_some_and(|k| k.visible) && !sight().sees(*at).0);
+            [seen.map(|k| (k.def, k.place, false)), home.map(|at| (Def::of_kind(kind), middle(at), true))].into_iter().flatten()
         })
     });
     records.into_iter().flatten().chain(guessed.into_iter().flatten())
 }
 
-/// The nearest start of an enemy that the player's army has not found empty; when all have been, they are looked at
-/// again.
+/// Where the army takes the enemy to be: the nearest base it knows of, and with none the start position farthest from
+/// its own base that it has not seen empty (all of them again when every one has been).
 fn scout_point(slot: u32, home: Cell) -> Option<Cell> {
-    let s = store();
-    let nearest = |s: &Store| {
-        enemies(slot)
-            .filter(|&o| s.looked[slot as usize] & (1 << o) == 0)
-            .filter_map(|o| s.starts[o as usize])
-            .min_by_key(|&c| distance(c, home))
-    };
-    nearest(s).or_else(|| {
-        s.looked[slot as usize] = 0;
-        nearest(s)
+    let known = enemies(slot).filter_map(|other| base(slot, other)).min_by_key(|&c| distance(c, home));
+    known.or_else(|| {
+        let (ours, empty) = (memory().ours[slot as usize % 10], memory().empty[slot as usize % 10]);
+        let guess = |not: u32| {
+            game::start_positions()
+                .take(32)
+                .enumerate()
+                .filter(|&(i, _)| not & (1 << i) == 0)
+                .map(|(_, at)| at)
+                .max_by_key(|&c| distance(c, home))
+        };
+        guess(ours | empty).or_else(|| guess(ours))
     })
 }
 
-/// A place for a scout at `from` to go and look at, if there is one that passes `ok`: where an extractor would stand
-/// (`deposit`) in a square of the map that has not been looked at in this round of looking. The squares nearest an
-/// enemy's start come first, where its buildings are, and of those the ones nearest the scout; but none within
-/// `keep_out` cells of a start, for a scout that the middle of a base is no place for. A square is looked at when
-/// the place is in the sight of one of the player's units, which is found here: so a scout sent to a place is sent on
-/// to the next when it sees it.
+/// A place for a bomber or a raider at `from` to go and look at, if there is one that passes `ok`: where an extractor
+/// would stand (`deposit`) in a square of the map that has not been seen for a while. The squares nearest an enemy's
+/// base come first (with none known, a start position that may be one), and of those the ones nearest the unit; but
+/// none within `keep_out` cells of one, for a unit that the middle of a base is no place for.
 pub fn look_point(slot: u32, from: Cell, keep_out: i32, ok: impl Fn(Cell) -> bool) -> Option<Cell> {
     if !fog() {
         return None;
     }
-    let s = store();
+    let now = game::ticks();
     let (side, across, down) = squares();
+    let mut places = [Cell { x: 0, y: 0 }; 32];
+    let mut count = 0;
+    for at in enemies(slot).filter_map(|other| base(slot, other)) {
+        places[count] = at;
+        count += 1;
+    }
+    if count == 0 {
+        for at in candidates(slot) {
+            places[count] = at;
+            count += 1;
+        }
+    }
+    let places = &places[..count];
+    let far = |at: Cell| places.iter().map(|&c| distance(c, at)).min().unwrap_or(0);
+    let cost = |at: Cell| far(at) + distance(at, from) / 2;
     let mut best: Option<(i32, Cell)> = None;
     for j in 0..down {
         for i in 0..across {
-            let square = j as usize * GRID + i as usize;
-            if s.squares[slot as usize % 10][square / 32] & (1 << (square % 32)) != 0 {
-                continue;
-            }
             // By the middle of the square first: its metal is read only if it could be the best.
-            let far = |at: Cell| enemies(slot).filter_map(|o| s.starts[o as usize]).map(|c| distance(c, at)).min().unwrap_or(0);
-            let cost = |at: Cell| far(at) + distance(at, from) / 2;
-            let mid = Cell { x: i * side + side / 2, y: j * side + side / 2 };
-            if best.is_some_and(|(b, _)| cost(mid) - side >= b) {
+            let mid = square_middle(i, j);
+            if seen_ago(slot, mid, now).is_some_and(|ago| ago < LOOK_AGAIN) || best.is_some_and(|(b, _)| cost(mid) - side >= b) {
                 continue;
             }
-            let at = deposit(i, j, side);
-            if at.is_none_or(|at| sight().sees(at).0) {
-                s.squares[slot as usize % 10][square / 32] |= 1 << (square % 32);
-                continue;
-            }
-            let Some(at) = at else { continue };
-            if far(at) >= keep_out && best.is_none_or(|(b, _)| cost(at) < b) && ok(at) {
+            let Some(at) = deposit(i, j, side) else { continue };
+            if !sight().sees(at).0 && far(at) >= keep_out && best.is_none_or(|(b, _)| cost(at) < b) && ok(at) {
                 best = Some((cost(at), at));
             }
         }
@@ -582,13 +693,25 @@ pub fn look_point(slot: u32, from: Cell, keep_out: i32, ok: impl Fn(Cell) -> boo
     best.map(|(_, at)| at)
 }
 
-/// Marks the square a place is in as looked at in this round: for a place a scout has found no way to.
+/// Marks the square a place is in as seen: for a place a raider has found no way to.
 pub fn pass_over(slot: u32, at: Cell) {
-    if !fog() {
-        return;
+    if fog() {
+        mark_seen(slot, at, game::ticks());
     }
-    let square = square_of(at);
-    store().squares[slot as usize % 10][square / 32] |= 1 << (square % 32);
+}
+
+/// Orders a unit of the player's to attack an enemy unit, as a person could: a unit that moves can be named only while
+/// it is in sight or on radar. One that is not is gone to where it was last seen instead. (An order once given follows
+/// its target out of sight, as anyone's does.) With `Level::fog` off, the order as it is. Whether an order stands.
+pub fn attack(slot: u32, unit: Unit, enemy: Unit) -> bool {
+    if !fog() || visible(enemy) || !enemy.def().mobile() || contact(slot, enemy).is_some_and(|c| c.seen == game::ticks()) {
+        return game::order_attack_unit(unit, enemy);
+    }
+    let to = cell(slot, enemy);
+    if unit.free() || unit.order().is_none_or(|o| o.cell() != to) {
+        game::order_move(unit, army::world_pos(to));
+    }
+    true
 }
 
 /// What a remembered enemy unit is worth in a fight (`army::power`), with its health as last seen.
@@ -626,14 +749,39 @@ pub fn look(slot: u32, home: Cell, stuck: bool) -> World {
     let mut any: Option<(i32, Contact)> = None;
     let mut intruder: Option<(i32, Contact)> = None;
     let mut commander: Option<(i32, Contact)> = None;
+    let mut walk_building: Option<(i32, Contact)> = None;
+    let mut walk_any: Option<(i32, Contact)> = None;
+    let mut dry_building: Option<(i32, Contact)> = None;
+    let mut dry_any: Option<(i32, Contact)> = None;
+    let afoot = if army::WALK_TARGET { army::afoot(me, home) } else { None };
     for c in contacts(slot).filter(|c| c.fresh(now)) {
         let d = distance(c.cell(), home);
         let nearer = |best: &Option<(i32, Contact)>| best.is_none_or(|(b, _)| d < b);
-        if nearer(&any) {
+        // A building, or else a unit on the ground, to go for: an aircraft seen is no place to send an army.
+        let flies = c.flags & MOBILE != 0 && c.flags & BLIP == 0 && Def::of_kind(c.kind as u32).flies();
+        if nearer(&any) && !flies {
             any = Some((d, c));
         }
         if c.flags & MOBILE == 0 && nearer(&building) {
             building = Some((d, c));
+        }
+        // And those the ground units can walk to, and those that are not under water (`army::WALK_TARGET`).
+        if army::WALK_TARGET && !flies && Unit::at_number(c.number as u32).is_some_and(|u| !u.submerged()) {
+            let fixed = c.flags & MOBILE == 0;
+            if nearer(&dry_any) {
+                dry_any = Some((d, c));
+            }
+            if fixed && nearer(&dry_building) {
+                dry_building = Some((d, c));
+            }
+            if (nearer(&walk_any) || (fixed && nearer(&walk_building))) && army::walks(afoot, home, c.cell()) {
+                if nearer(&walk_any) {
+                    walk_any = Some((d, c));
+                }
+                if fixed && nearer(&walk_building) {
+                    walk_building = Some((d, c));
+                }
+            }
         }
         if c.flags & COMMANDER != 0 && nearer(&commander) {
             commander = Some((d, c));
@@ -652,6 +800,20 @@ pub fn look(slot: u32, home: Cell, stuck: bool) -> World {
         mine += if army::is_fighter(unit.def()) { army::power(unit) } else { 0.0 };
     }
     let mut chosen = building.or(any);
+    // As `army::look`: the ground units' target is what they can walk to, the land is split when there is none, and
+    // the target is then the nearest that is not under water.
+    let mut split = stuck || chosen.is_some_and(|(_, c)| !terrain::joined(home, c.cell()));
+    if army::WALK_TARGET {
+        let walk = walk_building.or(walk_any.filter(|&(d, _)| dry_building.is_none() || d > army::DEFEND)).filter(|_| !stuck);
+        if !army::parted(walk.is_some()) {
+            split = stuck || (walk.is_none() && chosen.is_some());
+            chosen = walk.or(dry_building).or(dry_any).or(chosen);
+        }
+    }
+    // With nothing to go for, the land is split when no start position an enemy may have is joined to the base.
+    if chosen.is_none() {
+        split = stuck || (candidates(slot).next().is_some() && !candidates(slot).any(|c| army::walks(afoot, home, c)));
+    }
     // The nearest building that the army can beat what guards (`SAFE_TARGET`).
     if army::SAFE_TARGET {
         let buildings = contacts(slot).filter(|c| c.flags & MOBILE == 0);
@@ -693,7 +855,7 @@ pub fn look(slot: u32, home: Cell, stuck: bool) -> World {
     // With nothing seen yet, an even chance.
     let chance = if known == 0 { 0.5 } else { army::chance(armed, total, their_armed.max(least), their_total.max(least)) };
     let target = unit(chosen);
-    // With nothing remembered, the army goes to look where the enemy started.
+    // With nothing remembered, the base faces where the enemy may be.
     let towards = target_at.or_else(|| scout_point(slot, home)).unwrap_or(home);
     World {
         home,
@@ -704,39 +866,33 @@ pub fn look(slot: u32, home: Cell, stuck: bool) -> World {
         theirs,
         intruder: unit(intruder),
         commander: unit(commander),
-        split: stuck || !terrain::joined(home, towards),
+        split,
         guard_target,
         guard_commander,
     }
 }
 
-/// With no enemy remembered, the player's fighting units look for one: once there are a few, those with nothing to do
-/// go to the nearest enemy start, and the start is marked as looked at when one of them gets there and still nothing
-/// is remembered. Until then they gather in front of the base. The raiders and the air arm's units are not the
-/// army's: a raider goes ahead of it as a scout (`raid.rs`).
+/// With no enemy remembered, what the player's fighting units do: enough of them together go to look at the start
+/// position the enemy is taken to be at, and until then they gather in front of the base. What comes to the base is
+/// fought. The raiders, the scouts and the air arm's units are not the army's.
 pub fn scout(slot: u32, world: &World) {
     if !fog() || world.target.is_some() {
         return;
     }
     let me = Player::of_slot(slot);
-    let Some(point) = scout_point(slot, world.home) else { return };
     let goes = |def: Def| if world.split { terrain::crosses(def) } else { !def.flies() };
     let army = || {
-        me.units().filter(|u| army::is_fighter(u.def()) && !u.unfinished() && goes(u.def()) && !crate::air::keeps(u.def(), world) && !crate::raid::holds(slot, *u))
+        me.units().filter(|u| {
+            army::is_fighter(u.def()) && !u.unfinished() && goes(u.def()) && !crate::air::keeps(u.def(), world) && !crate::raid::holds(slot, *u) && !crate::scout::holds(*u)
+        })
     };
-    // A raider that scouts finds a start empty as the army does.
-    let there = |u: &Unit| distance(u.cell(), point) <= cells(u.def().sight()).max(4) / 2;
-    if me.units().any(|u| army::is_fighter(u.def()) && !u.unfinished() && there(&u)) {
-        // Found empty: the start is passed over until the others have been looked at.
-        for other in enemies(slot) {
-            if store().starts[other as usize] == Some(point) {
-                store().looked[slot as usize] |= 1 << other;
-            }
-        }
-    }
-    let out = army().count() as u32 >= army::WAVE_LEAST;
+    let count = army().count() as u32;
+    let march = if crate::scout::any() { game::ticks() >= MARCH_AFTER && count >= army::WAVE_SIZE } else { count >= army::WAVE_LEAST };
+    let point = scout_point(slot, world.home).filter(|_| march);
     for unit in army().filter(|u| u.free()) {
-        if out {
+        if let Some(intruder) = world.intruder {
+            attack(slot, unit, intruder);
+        } else if let Some(point) = point {
             game::order_move(unit, army::world_pos(point));
         } else if distance(unit.cell(), world.front) > army::RALLY_NEAR {
             game::order_move(unit, army::world_pos(world.front));
@@ -745,14 +901,10 @@ pub fn scout(slot: u32, world: &World) {
 }
 
 /// With `SIGHT_TRACE`, what the player has seen in the debug words (`game::tell`), after the army's pass:
-/// - 8: the tick at which it first knew of an enemy building (0: not yet; 1 with `Level::fog` off);
-/// - 14: the enemy units it remembers x 10000 + the squares of the map it has looked at in this round.
+/// - 14: the enemy units it remembers.
 pub fn trace(slot: u32) {
     if !TRACE {
         return;
     }
-    let s = memory();
-    game::mark(8, if fog() { s.found[slot as usize % 10].saturating_sub(1) as i32 } else { 1 });
-    let squares: u32 = s.squares[slot as usize % 10].iter().map(|bits| bits.count_ones()).sum();
-    game::mark(14, contacts(slot).count() as i32 * 10000 + squares as i32);
+    game::mark(14, contacts(slot).count() as i32);
 }
