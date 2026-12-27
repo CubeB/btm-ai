@@ -81,7 +81,7 @@ What a handler module may not do shaped the rest:
   stand (`Def::site_metal`) are written here, from btm's `specs/orders.md`, `specs/units.md` and `specs/map.md`.
 - **What it sends is done after the call.** So the orders given in a turn are remembered for the rest of it (`GIVEN` in
   `src/game.rs`): a unit that has just been given an order is not free for the next part of the turn.
-- **Its data and its stack share 32768 bytes.** `pack.py` refuses a build whose data leaves the stack less than 16 KB of them.
+- **Its data and its stack share 32768 bytes.** `pack.py` refuses a build whose data takes more than 17408 of them, which leaves the stack 15360.
   The most a turn used, over 27000 ticks on four maps at `Hard` and `Fair`, was 9708 bytes, and with Factory Roulette 10448 (9000 ticks on
   one map).
 - **A call has a budget of steps** (`fuel_budget` in `mod.json`), and a mod that runs out of it is dropped for the match. The

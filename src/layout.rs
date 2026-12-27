@@ -42,6 +42,7 @@ pub mod Game {
 
 pub mod Mission {
     pub const type_: u32 = 0;
+    pub const missionName: u32 = 2580;
     pub const rules: u32 = 3508;
     pub const ruleCount: u32 = 3512;
 }
@@ -85,7 +86,6 @@ pub mod PassMap {
 
 pub mod Player {
     pub const active: u32 = 0;
-    pub const info: u32 = 39;
     pub const unitsBegin: u32 = 103;
     pub const unitsEnd: u32 = 107;
     pub const type_: u32 = 115;
@@ -105,10 +105,6 @@ pub mod Player {
     pub const losses: u32 = 254;
     pub const allied: u32 = 264;
     pub const SIZE: u32 = 331;
-}
-
-pub mod PlayerInfo {
-    pub const map: u32 = 0;
 }
 
 pub mod SimGlobals {
