@@ -790,7 +790,8 @@ impl Def {
 
     /// How fast the unit goes at most, in world units a tick.
     pub fn speed(self) -> f32 {
-        rf(self.0 + L::UnitDef::maxvelocity)
+        // A 16.16 number (`specs/units.md`: *fixed*), not a float.
+        r32(self.0 + L::UnitDef::maxvelocity) as i32 as f32 / 65536.0
     }
 
     pub fn metal_cost(self) -> f32 {
