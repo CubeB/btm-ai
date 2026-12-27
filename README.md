@@ -195,6 +195,17 @@ level `Hard`, and the other levels where those do not set them.
 
 `units.py` rates each unit type (see "What the units are worth"), from the types that the referee prints with its setting `defs`.
 
+## The opening's energy
+
+The opening is two extractors and **four** energy buildings before the first factory (`OPENING_ENERGY`; it was two,
+with which the energy store stood empty from about the first minute to the third while metal lay unused). By
+`quick.py` against the build with two (2026-12-27): on the eight usual maps (32 matches of 15 minutes) no energy 13% of
+the time against 10%, 20 armed units at the end against 17, 4.2 units made a minute before the second tier against 3.8;
+on eight other maps and two other seeds (64 matches of 10 minutes) no energy 16% against 11% and the first fighting unit
+25 seconds sooner, the rest the same. Five did no better than four. Three extractors before the factory was worse (18
+armed units against 21). Counting the energy that a building takes to build in the choice between solar and wind
+changed no match, and was left out.
+
 ## From here on: how it came to play as it does
 
 What follows was written from 2026-12-18 to 2026-12-24, while the mod was a patch to btm's core. The rules it describes are the
@@ -209,7 +220,7 @@ The unit types are told apart by what their definitions say (what they build, ma
 either side and added units work.
 
 - **Economy** (`src/plan.rs`). Each second one idle builder is given the most needed of: energy while building has
-  stalled, two extractors and two energy buildings for the opening, the first factory, gun towers in front of the base
+  stalled, two extractors and four energy buildings for the opening, the first factory, gun towers in front of the base
   (one a factory, to four), more factories while metal piles up (to five, a second of a cheap one before the first of a
   dear one), and otherwise another extractor, without limit; with no site left for one, a metal maker while energy is to
   spare. A builder with nothing to build helps finish the nearest unfinished building. A builder that found no way to
