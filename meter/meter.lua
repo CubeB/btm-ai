@@ -14,7 +14,20 @@ local function class(kind)
   return "building"
 end
 
+-- A commander's death: what killed it.
+--   meter comdeath tick T owner P kill K by N TYPE
+local function commanderDeath(unitType, owner, attacker, killType)
+  if not Read.unitType(unitType, "commander") then return end
+  local by, name = -1, "none"
+  if attacker >= 0 then
+    local ok, player, kind = pcall(function() return Unit.player(attacker), Unit.typeName(Unit.type(attacker)) end)
+    if ok and player then by, name = player, kind end
+  end
+  Mod.log(string.format("meter comdeath tick %d owner %d kill %d by %d %s", Game.tick(), owner, killType, by, name))
+end
+
 Mod.on("UnitDestroyed", function(unit, unitType, owner, attacker, killType)
+  commanderDeath(unitType, owner, attacker, killType)
   if killType ~= DAMAGE then return end
   local by = -1
   if attacker >= 0 then
@@ -74,16 +87,4 @@ Mod.on("GameFrame", function()
     Mod.log(string.format("meter com tick %d owner %d foe %.0f own %.0f enemycom %.0f health %d",
       tick, player, foe, own, other, Read.unit(com, "health") or 0))
   end
-end)
-
--- A commander's death: what killed it.
---   meter comdeath tick T owner P kill K by N TYPE foe B own O
-Mod.on("UnitDestroyed", function(unit, unitType, owner, attacker, killType)
-  if not Read.unitType(unitType, "commander") then return end
-  local by, name = -1, "none"
-  if attacker >= 0 then
-    local ok, player, kind = pcall(function() return Unit.player(attacker), Unit.typeName(Unit.type(attacker)) end)
-    if ok and player then by, name = player, kind end
-  end
-  Mod.log(string.format("meter comdeath tick %d owner %d kill %d by %d %s", Game.tick(), owner, killType, by, name))
 end)
