@@ -30,7 +30,7 @@ plays by its rules: it builds from its factories' slots only, pays for its rolls
 
 | Level | What it does |
 | --- | --- |
-| `All-seeing` | as hard, but it reads where every enemy unit is (what `Hard` was to version 1.2) |
+| `All-seeing` | as hard, but it reads where every enemy unit is (what `Hard` was before) |
 | `Hard` | everything; the one it has when none is chosen |
 | `Fair` | the same as `Hard` (kept so that a match set up with it loads) |
 | `Normal` | no bombers and no raiders, and the D-gun only when the commander is in danger |
