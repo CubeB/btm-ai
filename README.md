@@ -166,6 +166,12 @@ on every map the game has), two seeds, both seats: 64 matches. More seeds add li
 map and seat only slightly. One run's score (a win 1, a match not ended a half) is right to about 0.06 either way,
 so a score between 0.45 and 0.6 is run again on more seeds before it is believed.
 
+**A quick test.** `python quick.py BASE [NEW]` plays a build (a git ref, or `.` for the source) head to head against
+another on eight maps, both seats, ARM and CORE, for 15 minutes of game time each, and prints one table in about two
+minutes: who is ahead, the economy, the second tier, scouts, waves, the commanders, the stack and, with a match runner
+that counts them (`CORE_COSTS`), the most steps of a tick. A difference marked `~` means nothing. It needs `BTM` and
+`TA_GAME` as `arena.py` does, and `CORE` to name another runner.
+
 **A knob** is a constant that can be set when the mod is built (`src/knob.rs`): `KNOB_WAVE_SIZE=8 sh build.sh`. A
 change goes behind one, off, and is turned on by default when it has won. With no knob set a build is the mod as it
 is, which a refactor is checked by: a build that plays as the one before gives exactly mirrored results against it,
