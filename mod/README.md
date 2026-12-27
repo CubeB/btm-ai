@@ -25,6 +25,13 @@ The mod has one setting, `level`:
 
 On Easy, Normal and Hard it knows where your units are without having seen them, as Fair does not.
 
+## Match log
+
+In a match with at least one person, the mod writes a log of what happens, on your own PC: every half minute each
+player's metal, energy and units, and the attacks, losses and decisions of the computer players. It names players by
+slot number only, with no names, addresses or chat. btm-lobby keeps it in the log file it makes for each match.
+The mod sends nothing anywhere.
+
 ## Needs
 
 btm 0.4.0 or later. In a multiplayer match everyone needs the mod; the lobby gets it for them.
