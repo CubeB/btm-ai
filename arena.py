@@ -181,6 +181,8 @@ def run(a):
             f.write(text)
         cmd = [core, "play", "--game", game, stem + ".txt", "--out", stem + ".out", "--mod-dir", os.path.join(mod, str(seat))]
         cmd += ["--mod-setting", f"1:level={a.level}", "--mod-dir", os.path.join(ROOT, "referee"), "--mod-setting", f"2:every={a.report}"]
+        if getattr(a, "units", False):
+            cmd += ["--mod-setting", "2:units=1"]
         if vs:
             cmd += ["--mod-dir", os.path.join(vs, str(1 - seat)), "--mod-setting", f"3:level={a.vs_level}"]
         for folder in a.also or []:
@@ -384,6 +386,7 @@ def main():
     r.add_argument("--sides", help="the sides of slots 0 and 1, as ARM,CORE (both ARM without it)")
     r.add_argument("--set", action="append", help="a line of the scenario, as difficulty=2 (may be given more than once)")
     r.add_argument("--report", type=int, default=1800)
+    r.add_argument("--units", action="store_true", help="the referee also counts each player's units by type, in the logs")
     r.add_argument("--also", action="append", help="the folder of one more mod for each match (may be given more than once)")
     r.add_argument("--spar", help="hand the opponent of the mod second-tier aircraft (sparring/): its settings as name=value,name=value, or empty for the defaults")
     r.add_argument("--game")
