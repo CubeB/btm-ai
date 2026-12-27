@@ -1373,7 +1373,7 @@ a player that is winning with its army should not stop to build. Twelve matches 
 nor 1 and 5; they can tell 0 and 9.
 
 **The knobs** are `TIER2` (0), `TIER2_EXTRACTORS` (8), `TIER2_INCOME` (16), `TIER2_FIGHTERS` (3), `TIER2_CALM`
-(30), `TIER2_SHARE` (0.6), `TIER2_SAVE` (0), `TIER2_SPARE` (0), `TIER2_AHEAD` (0) and `TIER2_FUSION` (20). What
+(30), `TIER2_SHARE` (0.6), `TIER2_SAVE` (0), `TIER2_SPARE` (0), `TIER2_AHEAD` (0) and `TIER2_FUSION` (20), `TIER2_UNITS` (1) and `TIER2_PAYBACK` (0). What
 else was tried on the same twelve matches, some of it on earlier builds of the knob:
 
 - `TIER2_SHARE` 1 (the factories make nothing while the second tier builds), from 8 a second: four lost and none
@@ -1399,7 +1399,7 @@ else was tried on the same twelve matches, some of it on earlier builds of the k
   row of the table. Nothing that twelve matches can tell from the row above it.
 - `TIER2_FIGHTERS` (3) and `TIER2_CALM` (30 seconds) were not varied.
 
-Seen and left: the advanced factory makes nothing but its constructor, and stands idle after it; the advanced
+Seen and left (of which the idle factory is since put right): the advanced factory made nothing but its constructor, and stood idle after it; the advanced
 constructor walks to its deposits with no guard, and the better extractor of a deposit far out is what a raid
 kills (the near deposits are taken first for that); a deposit whose larger footprint holds a tree or a rock is
 passed over, though the game might build there; the player's whole first tier is counted as running by its
@@ -1408,6 +1408,18 @@ all the same; a flying advanced constructor and the second tier at sea are not u
 more factories builds an advanced factory as its fourth or fifth when metal piles up, with the knob off as with it
 on: with it off that factory makes fighting units of its own (twelve of one kind by 35 minutes on Greenhaven),
 with it on the constructor and nothing else.
+
+**Since then** (2026-12-27) the advanced factory makes units after its constructor (`TIER2_UNITS`, 1), a paralyzing
+weapon no longer counts as firepower, and `TIER2_PAYBACK` (0: not asked) begins the second tier only if the better
+extractors on the player's own deposits pay for the factory, the constructor and themselves within that many seconds.
+Against the build with `TIER2` off, on sixteen maps, seed 1, both seats, to 30 minutes (54000 ticks), none of these
+could be told from it, so `TIER2` stays off:
+
+| Settings (all with `TIER2=1`) | won | lost | not ended |
+|---|---|---|---|
+| none (from 16 metal a second) | 8 | 9 | 15 |
+| `TIER2_INCOME=12 TIER2_SHARE=0.4` | 7 | 10 | 15 |
+| `TIER2_INCOME=10 TIER2_SHARE=0.5 TIER2_PAYBACK=600` | 7 | 9 | 16 |
 
 ## Where the builders' time goes
 

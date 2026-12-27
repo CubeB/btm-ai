@@ -741,7 +741,9 @@ impl Def {
         let mut best = 0.0f32;
         for slot in 0..3 {
             let weapon = address(r32(self.0 + L::UnitDef::weapons + 4 * slot));
-            if weapon != 0 && !(free_only && weapon_costs(weapon)) {
+            // A paralyzer's "damage" is a time of paralysis (the second tier's Spider would be the best unit by far).
+            let paralyzes = weapon != 0 && r32(weapon + L::WeaponDef::flags) & WEAPON_PARALYZER != 0;
+            if weapon != 0 && !paralyzes && !(free_only && weapon_costs(weapon)) {
                 // A weapon that fires a burst fires that many shots each time it reloads.
                 let shots = if BURST { ru16(weapon + L::WeaponDef::burst).max(1) } else { 1 };
                 let power = (ru16(weapon + L::WeaponDef::damage) * shots) as f32 / ru16(weapon + L::WeaponDef::reloadTime).max(1) as f32;
@@ -926,6 +928,7 @@ fn feature_blocks(cell: u32) -> bool {
 /// The marks of a weapon's `flags` that the air arm goes by (`specs/weapons.md`, the weapon record): `dropped` from
 /// above (a bomb), `tracks` its target, `waterweapon` (at what is in the sea), `toairweapon` (at aircraft only) and
 /// `interceptor` (at missiles).
+const WEAPON_PARALYZER: u32 = 1 << 7;
 const WEAPON_DROPPED: u32 = 1 << 8;
 const WEAPON_TRACKS: u32 = 1 << 13;
 const WEAPON_WATER: u32 = 1 << 16;

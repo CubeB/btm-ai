@@ -21,6 +21,15 @@ use crate::knob::knob;
 
 /// Whether the player builds the second tier.
 pub const ON: bool = knob!("TIER2", 0) != 0.0;
+/// Whether the advanced factory makes fighting units while no constructor is wanted of it (once its constructor
+/// stands, or while one would not be begun), as any factory does. Without it
+/// the factory makes its one constructor and then stands idle, and the metal the better extractors give has
+/// nowhere to go.
+pub const UNITS: bool = knob!("TIER2_UNITS", 1) != 0.0;
+/// The second tier is begun when the better extractors on the deposits the player holds would pay back, within this
+/// many seconds, what the advanced factory, its constructor and they cost (0: no such test). What an extractor
+/// gains is the deposit's metal times the better one's share of it, less what it makes now.
+const PAYBACK: f32 = knob!("TIER2_PAYBACK", 0);
 /// The first tier is running: this many extractors (or no deposit left within a constructor's reach), this much
 /// metal a second coming in, and a factory with this many fighting units standing. Begun from the 8 metal a second
 /// that eight extractors give, the second tier lost nine matches of twelve: its factory and constructor are a
@@ -318,6 +327,25 @@ fn ready(memory: &super::Memory, c: &Census, world: &World, now: u32) -> bool {
     running && seen().calm && world.chance >= AHEAD
 }
 
+/// Whether better extractors on the player's deposits pay for the second tier within `PAYBACK`, for a builder that
+/// can build the advanced factory `factory`.
+fn pays_back(factory: u32, player: Player) -> bool {
+    if PAYBACK == 0.0 {
+        return true;
+    }
+    let factory = Def::of_kind(factory);
+    let Some(constructor) = makes_advanced(factory).map(Def::of_kind) else { return false };
+    let Some((extractor, rate)) = extractor_of(constructor) else { return false };
+    let better = Def::of_kind(extractor);
+    let (mut gain, mut count) = (0.0, 0);
+    for unit in player.units().filter(|u| !u.def().mobile() && u.def().extracts_metal() && !u.unfinished() && u.def().extraction() < rate) {
+        // `Unit::extraction` is the metal the extractor makes a second: its deposit's metal times its share.
+        gain += unit.extraction() * (rate / unit.def().extraction() - 1.0);
+        count += 1;
+    }
+    gain > 0.0 && (factory.metal_cost() + constructor.metal_cost() + count as f32 * better.metal_cost()) <= PAYBACK * gain
+}
+
 /// The advanced factory, as the next thing a builder that can build one builds: once the first tier is running, while
 /// the player has neither the factory nor an advanced constructor. Whether the builder was ordered to.
 pub fn factory(builder: Unit, player: Player, memory: &mut super::Memory, c: &Census, world: &World, now: u32) -> bool {
@@ -328,7 +356,7 @@ pub fn factory(builder: Unit, player: Player, memory: &mut super::Memory, c: &Ce
     if found.factory.is_some() || found.constructors > 0 || found.ordered || !ready(memory, c, world, now) {
         return false;
     }
-    let Some(kind) = factory_of(builder.def()) else { return false };
+    let Some(kind) = factory_of(builder.def()).filter(|&kind| pays_back(kind, player)) else { return false };
     saved(Def::of_kind(kind), player) && build_at_base(builder, kind, Want::Factory, player, memory, world, now)
 }
 
@@ -393,6 +421,10 @@ pub fn produce(factory: Unit) -> Option<Option<u32>> {
     let constructor = makes_advanced(factory.def())?;
     let found = seen();
     let wanted = found.constructors == 0 && found.quiet && !found.ahead && !found.broken;
+    if UNITS && !wanted {
+        // It makes what the plan would have any factory make.
+        return None;
+    }
     Some(Some(constructor).filter(|&kind| wanted && saved(Def::of_kind(kind), Player::of_slot(factory.owner()))))
 }
 
