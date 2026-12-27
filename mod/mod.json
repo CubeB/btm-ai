@@ -1,12 +1,12 @@
 {
   "format": 1,
   "name": "AI Plus",
-  "version": "1.3",
+  "version": "1.4",
   "description": "A stronger computer player for skirmish and multiplayer. It plays for every computer player of the match in place of the game's own: it raids, bombs, builds defences and ships, attacks in waves, and moves on to the second tier in long games.",
   "readme": "README.md",
   "requires": {"hooks": 1, "layout": 1},
   "parts": [
-    {"kind": "module", "name": "ai_plus.wasm", "digest": "20f61b649f4281d3baca805f1b2d4a0bba7bfd4764bc17be8466271d518757e7", "fuel_budget": 500000000, "imports": ["FindMod", "Self", "Send", "Store", "StoreSize", "StoreWrite"]}
+    {"kind": "module", "name": "ai_plus.wasm", "digest": "9f8d1cc3b4215665e028526307870411ce1ce9ffcb390858be83a1e0af663780", "fuel_budget": 500000000, "imports": ["FindMod", "Log", "Self", "Send", "Store", "StoreSize", "StoreWrite"]}
   ],
   "hooks": [
     {"hook": "GameFrame", "part": "ai_plus.wasm", "export": "game_frame", "filter": {"subjects": [0, 1, 3, 4, 6, 7, 9, 10, 12, 13, 15, 16, 18, 19, 21, 22, 24, 25, 27, 28]}},
