@@ -25,6 +25,7 @@ import os
 import re
 import shutil
 import subprocess
+import time
 import sys
 from concurrent.futures import ThreadPoolExecutor
 
@@ -195,6 +196,9 @@ def run(a):
                 cmd += ["--mod-setting", f"{place}:{line}"]
         if getattr(a, "meter", False):
             cmd += ["--mod-dir", os.path.join(ROOT, "meter")]
+        # A folder that says the machine is being timed (BENCH_LOCK): no match is started while it is there.
+        while os.path.isdir(os.environ.get("BENCH_LOCK") or ""):
+            time.sleep(10)
         with open(stem + ".log", "w", encoding="utf-8") as log:
             subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, CORE_NOPRES="1"), cwd=ROOT)
         shutil.rmtree(stem + ".out", ignore_errors=True)

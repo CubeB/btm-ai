@@ -54,10 +54,10 @@ const AIR_SPLIT: u32 = knob!("AIR_SPLIT", 12) as u32;
 const AIR_PLANTS: u32 = knob!("AIR_PLANTS", 3) as u32;
 /// The anti-air units a player makes for each armed aircraft the enemy has had at once (0: no anti-air), to
 /// `AA_MOST` of them; and the anti-air towers it builds, to `AA_TOWERS`, `AA_HOME` of them by the base.
-pub const AA: f32 = knob!("AA", 1);
-const AA_MOST: u32 = knob!("AA_MOST", 6) as u32;
-const AA_TOWERS: u32 = knob!("AA_TOWERS", 6) as u32;
-const AA_HOME: u32 = knob!("AA_HOME", 2) as u32;
+pub const AA: f32 = knob!("AA", 2);
+const AA_MOST: u32 = knob!("AA_MOST", 16) as u32;
+const AA_TOWERS: u32 = knob!("AA_TOWERS", 12) as u32;
+const AA_HOME: u32 = knob!("AA_HOME", 4) as u32;
 
 /// The enemy's armed aircraft are heavy from this much metal of them at once (0: never). Against heavy aircraft the
 /// player begins the second tier sooner (`tier.rs`), for its flak, and keeps more anti-air: up to `AA_HEAVY` times
@@ -67,6 +67,10 @@ const AA_HEAVY: f32 = knob!("AA_HEAVY", 1.5);
 /// The flak towers the advanced constructor builds against heavy aircraft (0: none): the anti-air tower it has, which
 /// throws far more at an aircraft than a first tier's.
 const FLAK_TOWERS: u32 = knob!("FLAK_TOWERS", 4) as u32;
+
+/// The anti-air units stand by the commander, and not before the base: bombers go for the commander first, and
+/// its death is the match.
+const GUNS_COM: bool = knob!("GUNS_COM", 1) != 0.0;
 
 /// The cells added to the reach of an enemy's anti-air weapon: a bomber does not fly straight to its target.
 const CLEAR: i32 = 8;
@@ -943,9 +947,13 @@ pub fn trace(memory: &Memory) {
     game::mark(13, (memory.kills * 1000 + memory.runs.min(999)) as i32);
 }
 
-/// Keeps the anti-air units at home: between the middle of the base and its front, where the enemy's aircraft come in.
+/// Keeps the anti-air units by the commander (`GUNS_COM`), or between the middle of the base and its front.
 fn guns(slot: u32, world: &World) {
-    let stand = Cell { x: (world.home.x + world.front.x) / 2, y: (world.home.y + world.front.y) / 2 };
+    let commander = Player::of_slot(slot).units().find(|u| u.def().is_commander()).map(Unit::cell);
+    let stand = match commander.filter(|_| GUNS_COM) {
+        Some(at) => at,
+        None => Cell { x: (world.home.x + world.front.x) / 2, y: (world.home.y + world.front.y) / 2 },
+    };
     for unit in Player::of_slot(slot).units().filter(|u| is_gun(u.def()) && !u.unfinished() && u.free()) {
         if distance(unit.cell(), stand) > AWAY {
             game::order_move(unit, army::world_pos(stand));

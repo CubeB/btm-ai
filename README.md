@@ -262,7 +262,7 @@ either side and added units work.
   when its gun reaches. A unit under water is reached by depth charges only. An enemy ship near the base is gone
   for first, and while one has been near, a builder builds a torpedo launcher by the dock (`SEA_TOWERS`, one).
   Once the enemy has an aircraft that can attack, the shipyard makes anti-air boats first, by the air arm's count
-  (`AA`), and they stay by the base.
+  (`AA`), and they stay by the commander.
 - **Aircraft** (`src/air.rs`; `AIR`, three bombers, and `AA`: see "The air arm"). With `AIR`, where the land is not split, a
   player that has had three fighting units at once (`AIR_AFTER`) builds an aircraft plant as its second factory, and
   the plant makes bombers and nothing else, to `AIR` of them and again as they are lost. A bomber is an aircraft whose
@@ -271,10 +271,10 @@ either side and added units work.
   `AIR_LEAST` (one), at an enemy extractor, energy building or constructor that no anti-air weapon reaches, by a
   straight way that none reaches: the one worth most for the bombers it takes and the way to it. The enemy commander
   is a target too, worth less than the others until it is hurt. With nothing to attack the bombers go home. With
-  `AA`, once the enemy has an aircraft that can attack, a factory makes anti-air units before its others, one for
-  each such aircraft the enemy has had at once (`AA` a unit, to `AA_MOST`, six); a constructor builds anti-air towers
-  before anything else, two by the base (`AA_HOME`) and then one by each extractor that has none within 22 cells, to
-  six in all (`AA_TOWERS`); the anti-air units stand between the base and its front and go in no wave; and the
+  `AA`, once the enemy has an aircraft that can attack, a factory makes anti-air units before its others, two for
+  each such aircraft the enemy has had at once (`AA` a unit, to `AA_MOST`, sixteen); a constructor builds anti-air towers
+  before anything else, four by the base (`AA_HOME`) and then one by each extractor that has none within 22 cells, to
+  twelve in all (`AA_TOWERS`); the anti-air units stand by the commander (`GUNS_COM`) and go in no wave; and the
   commander goes home while an armed aircraft is within 40 cells of it. An anti-air weapon is one that tracks its
   target (but a torpedo, or a missile that shoots down missiles) or that fires at aircraft only. Where the land is
   split the bombers are units of the waves and of the raid. With `AIR_SPLIT` (off; twelve in the matches measured)
@@ -1447,6 +1447,28 @@ by its name. It has not been shown to help. Against the build without it, both u
 bombers (`--spar`): 3 won, 43 lost, 18 not ended of 64 with it, 3, 41 and 20 without (one Phoenix each three minutes,
 to four); flak stood in 9 of the 64. With a heavier raid, 0 and 23 of 32 against 1 and 22. The second tier is mostly
 not reached while bombed. Without such aircraft it plays the same, match for match (64 matches).
+
+**Anti-air by the commander** (2026-12-27). Under a raid of second-tier bombers the matches were lost by the
+commander's death, and the anti-air units stood elsewhere. They now stand by it (`GUNS_COM`), and there are more of them
+(`AA` 2, `AA_MOST` 16, `AA_TOWERS` 12, `AA_HOME` 4). Measured with `--spar` with `share=35,boost=12` (the raider pays
+for its bombers out of its own income, and both sides are given 12 metal a second so that both reach the second tier),
+`--meter` and `measure.py`, against the build before the flak, sixteen maps, both seats, seeds 1 and 2:
+
+| 64 matches each | commander killed | won | minute beaten (end if not) | commander killed by aircraft, a match | raiders shot down |
+|---|---|---|---|---|---|
+| ARM, before | 47 | 2 | 21.6 | 0.7 | 5.0 |
+| ARM, flak only | 48 | 1 | 21.0 | 0.7 | 5.8 |
+| ARM, more anti-air only, with flak | 40 | 6 | 21.7 | 0.5 | 4.4 |
+| ARM, by the commander, no flak | 28 | 8 | 24.5 | 0.4 | 3.7 |
+| ARM, by the commander, with flak | 22 | 7 | 26.2 | 0.3 | 2.6 |
+| ARM, all of it | 9 | 5 | 27.7 | 0.1 | 1.3 |
+| CORE, before | 46 | 1 | 21.7 | 0.7 | 4.8 |
+| CORE, all of it | 12 | 5 | 27.7 | 0.1 | 1.7 |
+
+Fighters from the aircraft plant (up to eight) added nothing and are not in. Fewer raiders are shot down because the
+raider here is the mod itself, which keeps its bombers from what anti-air covers: part of the gain is that it is held
+off, which a person with bombers need not be. Without a raid it plays no worse: 14 won, 13 lost, 37 not ended against
+the build before, and 59 won, none lost of 64 against the game's own AI.
 
 ## Where the builders' time goes
 

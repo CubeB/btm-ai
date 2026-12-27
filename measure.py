@@ -13,12 +13,12 @@ for run in sys.argv[1:]:
         shot, dead = None, None
         for tick, owner, what, metal, air, by in re.findall(r"meter tick (\d+) owner (\d+) (\w+) metal (\d+) air (\d) by (-?\d+)", text):
             tick, owner, metal, by = int(tick), int(owner), int(metal), int(by)
-            if owner != seat and air == "1":
+            if owner != seat and air == "1" and tick >= 14400:
                 total["raiders shot down"] = total.get("raiders shot down", 0) + 1
                 total["their air metal lost"] = total.get("their air metal lost", 0) + metal
-                if shot is None and tick >= 18000:
+                if shot is None and tick >= 14400:
                     shot = tick
-            if owner == seat and by == 1 - seat:
+            if owner == seat and by == 1 - seat and tick >= 14400:
                 key = "lost to air: " + what
                 total[key] = total.get(key, 0) + (1 if what == "commander" else metal)
                 total["lost to air: all"] = total.get("lost to air: all", 0) + (0 if what == "commander" else metal)
