@@ -206,7 +206,8 @@ either side and added units work.
 
 - **Economy** (`src/plan.rs`). Each second one idle builder is given the most needed of: energy while building has
   stalled, two extractors and two energy buildings for the opening, the first factory, gun towers on the outside of the
-  base (one a factory, to four; see "Defences"), more factories while metal piles up (to five, a second of a cheap one before the first of a
+  base (one a factory, to four, the anti-air towers not counted; see "Defences"), more factories while metal piles up (to
+  five, a second of a cheap one before the first of a
   dear one), and otherwise another extractor, without limit; with no site left for one, a metal maker while energy is to
   spare. A builder with nothing to build helps finish the nearest unfinished building. A builder that found no way to
   where it was sent counts as idle: the game tries an order to go to a place again for good, and one to a place under
@@ -821,8 +822,9 @@ Where the enemy has no aircraft, a match with `AA` is the match without it, byte
 Seen and left: with every target reached by an anti-air weapon the bombers fly home, 40 seconds each way on a
 large map, and out again when one shows; the bombers are sent each on its own, so that two may set out for one
 extractor and the second turn to another when it is there; nothing has the builders help the plant, which is what
-would bring the bombers sooner; the anti-air towers count among the plan's gun towers, so a base that has them
-builds fewer of those; and focus fire (`FOCUS`), which orders every armed unit, has not been kept from the bombers.
+would bring the bombers sooner; the anti-air towers counted among the plan's gun towers, so that a base that had them
+built fewer of those (put right since: see "Gun towers and outposts"); and focus fire (`FOCUS`), which orders every armed
+unit, has not been kept from the bombers.
 ### The sea
 
 `SEA` (`src/sea.rs`), from 2026-12-22. Not yet played in the arena: what follows is one seed on eight water maps,
@@ -1353,6 +1355,65 @@ memory import is three pages either way): the contact table went from 1024 units
 What would bring it back, none of it built: a scout that sees farther than what kills it (a scout plane ahead of
 the bombers, whose radar shows what stands still at a deposit; a radar tower forward); the bombers repaired, and
 sent in threes at a tower's side; and the raids kept to what the waves have seen.
+
+### Gun towers and outposts
+
+`TOWER_KINDS` (on) and the knobs of `src/guard.rs` (off), from 2026-12-26 (issue 6). In this build, which is for play
+tests, the knobs are on, `DEFENCE_SHARE` and `TOWER_BEST` among them as `src/guard.rs` sets them; what follows was
+measured with them on against off. Three people who played against the
+mod found that it built few defences, in the wrong places.
+
+**The mix-up.** The want for a gun tower took the cheapest armed building, which for a constructor is the anti-air tower
+(79 metal against 262), and every anti-air tower, also the ones the air arm asks for, was one gun tower fewer. Of 32
+matches of the mod against itself, in 7 a side built anti-air towers before its enemy had an aircraft plant, 10 of its
+78, and it built 14 gun towers. With `TOWER_KINDS` the two are chosen and counted apart: no anti-air tower comes before
+the enemy's plant, and there are twice as many gun towers. It is on as a fault put right, not because it wins: in 96
+matches of 17 minutes against the build without it (the sixteen maps, three seeds) it won 6 and lost 4, with 86 not
+ended (0.51). Against the raiders below, one seed, it won 4 and lost 6 of 16 where the build without it won 4 and lost
+5.
+
+**What is lost, and where.** A side builds 12 to 15 extractors and energy buildings outside its base in 17 minutes and
+loses 10 of them, nearly all to Flashes. 97% of those lost stood alone, with nothing else within 12 cells, and one loss
+in three is at a place where something was lost before. In the match traced the metal store was empty from the first
+raids on.
+
+**The rules**, each a knob, all off: `OUTPOSTS` gives a gun tower to an extractor or a group outside the base by what it
+is worth, how near the enemy it is and how often it was raided; `BASE_POSTS` the same to the factories and to what was
+raided in the base, never more than one ahead of the outposts; `DEFENCE_SHARE` is the share of the metal made that goes
+to them from the fifth minute on, twice that for three minutes after a loss; `TOWERS_AGAIN` builds a lost tower again
+once the place has been quiet for so many seconds; and `TOWER_BEST` takes the best gun tower that costs no more than the
+metal of so many seconds, by health times firepower times reach for the metal (the Sentinel, from about 10 metal a
+second). Measured together, as `TOWER_KINDS=1 OUTPOSTS=1 BASE_POSTS=1 DEFENCE_SHARE=0.12 TOWERS_AGAIN=60 TOWER_BEST=60`:
+
+| | Matches | Won | Lost | Not ended | Score |
+| --- | --- | --- | --- | --- | --- |
+| against the build without it, 17 minutes | 64 | 4 | 2 | 58 | 0.52 |
+| against a build that raids with six (`RAID=6 RAID_LEAST=3`), 40 minutes, eight maps | 32 | 7 | 8 | 17 | 0.48 |
+| the build without it against that same build | 32 | 7 | 8 | 17 | 0.48 |
+
+A match on average, in the 40 minutes against the raiders:
+
+| | Without | With |
+| --- | --- | --- |
+| gun towers built in the base, outside it | 0.6, 0 | 2.1, 3.3 |
+| metal in gun towers, and of all the metal made | 156, 1% | 1715, 13% |
+| buildings of the economy lost outside the base, of those built there | 23.7 of 29.6 | 18.8 of 24.0 |
+| enemy units killed by gun towers | 1.3 | 8.1 |
+| metal made | 13887 | 13252 |
+| fighting units at 10, 16, 25 and 39 minutes | 6.8, 6.9, 10.7, 12.5 | 6.5, 5.8, 8.3, 11.4 |
+
+What these say. A tower does guard: an extractor with one within 16 cells was lost 0.9 times in ten minutes of standing,
+one without 4.0 times. But it costs a constructor 47 seconds with nothing short, the building of two and a half
+extractors, so that fewer extractors are built, about as many fewer as are saved, and the army is smaller by the metal.
+More of it did no better: with a share of 0.15 and towers for lone extractors nearer home (`POST_WORTH=400`), 3 won and
+3 lost of 16, with less metal made and fewer fighting units; and with no hold on the base's towers
+(`BASE_POSTS_LEAD=8`), 6 and 4 of 16. So it neither wins nor loses, and is off until the mod's user has said whether a
+base that is harder to raid is worth it for its own sake. In the builders' account (four maps) they walk for 47% of
+their time with it and for 52% without, and build for 43% and 37%.
+
+Seen and left: a tower whose builder is killed or called home rots away unfinished; the anti-air tower, which reaches
+700 and fires at what is on the ground too, killed 1.2 to 1.8 times its own metal in these matches, aircraft among it,
+and the gun tower 0.5 to 0.9 times.
 
 ### The second tier
 
