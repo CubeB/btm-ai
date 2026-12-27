@@ -59,6 +59,12 @@ const SHARE: f32 = knob!("TIER2_SHARE", 0.7);
 const SAVE: f32 = knob!("TIER2_SAVE", 0);
 const SAVE_MOST: f32 = 0.8;
 /// Whether the plan keeps one constructor more while one of its own builds the advanced factory.
+/// The change to the second tier does not take the pressure off (`TIER2_PRESS`): the factories of the first tier go on
+/// making units while a building of the second is being built, and waves wait less long meanwhile. While the player's
+/// chance is below `PRESS_CHANCE` its army is behind: then no builder of the first tier helps with that building, which
+/// caps the metal it takes, and the second tier saves up for nothing at the factories' cost.
+const PRESS: bool = knob!("TIER2_PRESS", 0) != 0.0;
+const PRESS_CHANCE: f32 = knob!("TIER2_PRESS_CHANCE", 0.5);
 const SPARE: bool = knob!("TIER2_SPARE", 0) != 0.0;
 /// Against heavy aircraft (`air::heavy`) the second tier is begun from this much metal a second: its flak is the
 /// answer to them.
@@ -168,9 +174,11 @@ struct Seen {
     ahead: bool,
     /// The metal the factories leave in the store for what the second tier is saving for (0: nothing).
     saving: f32,
+    /// The player's army is behind (`PRESS_CHANCE`).
+    pressed: bool,
 }
 
-const NOTHING: Seen = Seen { base: f32::MAX, factory: None, ordered: false, buildable: None, constructors: 0, builder: None, project: None, calm: false, quiet: false, broken: false, behind: false, ahead: false, saving: 0.0 };
+const NOTHING: Seen = Seen { base: f32::MAX, factory: None, ordered: false, buildable: None, constructors: 0, builder: None, project: None, calm: false, quiet: false, broken: false, behind: false, ahead: false, saving: 0.0, pressed: false };
 static mut SEEN: Seen = NOTHING;
 
 /// Forgets what a pass before this one left in the window.
@@ -279,7 +287,7 @@ pub fn look(player: Player, memory: &mut super::Memory, world: &World, now: u32)
     let broken = memory.tier.income < 0.5 * if STALL_TICKS > 0 { STALL_INCOME.min(INCOME) } else { INCOME };
     // What the last pass was saving for still stands, for the plan's wants, until this pass has looked again.
     let saving = memory.tier.credit.min(memory.tier.saving).max(0.0);
-    let mut found = Seen { calm: now.wrapping_sub(memory.tier.troubled) >= 30 * CALM, quiet: world.intruder.is_none(), broken, saving, ..NOTHING };
+    let mut found = Seen { calm: now.wrapping_sub(memory.tier.troubled) >= 30 * CALM, quiet: world.intruder.is_none(), broken, saving, pressed: PRESS && world.chance < PRESS_CHANCE, ..NOTHING };
     for unit in player.units() {
         if let Some((_, rate)) = extractor_of(unit.def()).filter(|_| unit.def().mobile()) {
             found.base = found.base.min(rate);
@@ -425,7 +433,14 @@ pub fn energy_wanted(memory: &super::Memory) -> bool {
 /// them), and while the first tier has broken down and it is being given up.
 pub fn left_alone(building: Unit, player: Player) -> bool {
     let found = seen();
-    ON && found.project == Some(building) && (found.broken || player.metal() < 0.1 * player.metal_capacity())
+    ON && found.project == Some(building) && (found.broken || found.pressed || player.metal() < 0.1 * player.metal_capacity())
+}
+
+/// Whether the player is in the middle of the change to the second tier: its factory is ordered or something of it is
+/// being built (`TIER2_PRESS`).
+pub fn changing() -> bool {
+    let found = seen();
+    ON && PRESS && (found.ordered || found.project.is_some())
 }
 
 /// The constructors the plan keeps beyond its own number: one while one of them is at the advanced factory
@@ -461,6 +476,16 @@ pub fn shared(player: Player) -> Option<bool> {
         return None;
     }
     let found = seen();
+    if PRESS {
+        // With a building of the second tier going up the factories start units all the same; while it saves, they
+        // hold back only with the army not behind, and then only as the plan's own rule has it.
+        if found.project.is_some() {
+            return Some(true);
+        }
+        if found.pressed {
+            return None;
+        }
+    }
     if found.project.is_some() {
         return Some(!found.behind || !found.quiet || player.metal() >= 0.1 * player.metal_capacity());
     }

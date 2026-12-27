@@ -42,6 +42,16 @@ pub mod Game {
 
 pub mod Mission {
     pub const type_: u32 = 0;
+    pub const missionName: u32 = 2580;
+    pub const rules: u32 = 3508;
+    pub const ruleCount: u32 = 3512;
+}
+
+pub mod MissionRule {
+    pub const type_: u32 = 0;
+    pub const x: u32 = 8;
+    pub const z: u32 = 10;
+    pub const SIZE: u32 = 12;
 }
 
 pub mod MovementClass {
@@ -87,7 +97,10 @@ pub mod Player {
     pub const metalUsage: u32 = 160;
     pub const energyCapacity: u32 = 164;
     pub const metalCapacity: u32 = 168;
+    pub const totalEnergyProduced: u32 = 172;
     pub const totalMetalProduced: u32 = 180;
+    pub const energyWasted: u32 = 204;
+    pub const metalWasted: u32 = 212;
     pub const kills: u32 = 252;
     pub const losses: u32 = 254;
     pub const allied: u32 = 264;

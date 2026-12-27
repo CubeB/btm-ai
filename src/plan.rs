@@ -133,6 +133,13 @@ pub struct Memory {
     tier: tier::Memory,
 }
 
+impl Memory {
+    /// When the commander was last sent home (`matchlog`).
+    pub(crate) fn recalled(&self) -> u32 {
+        self.recalled
+    }
+}
+
 pub const NO_MEMORY: Memory = Memory {
     anchor: None,
     turn: 0,
@@ -387,7 +394,7 @@ fn census(player: Player, memory: &mut Memory, now: u32) -> Census {
                 if !unit.unfinished() && (unit.free() || unit.stranded() || stood) {
                     c.idle_builders.add(unit);
                 }
-            } else if is_fighter(def) {
+            } else if is_fighter(def) && !crate::scout::holds(unit) {
                 c.fighters += 1;
                 c.siege += (def.steady_range() >= crate::army::SIEGE_RANGE) as u32;
                 if !terrain::crosses(def) {
@@ -427,7 +434,7 @@ fn census(player: Player, memory: &mut Memory, now: u32) -> Census {
 
 /// The opening: this many extractors and energy buildings before the first factory.
 const OPENING_EXTRACTORS: u32 = knob!("OPENING_EXTRACTORS", 2) as u32;
-const OPENING_ENERGY: u32 = knob!("OPENING_ENERGY", 2) as u32;
+const OPENING_ENERGY: u32 = knob!("OPENING_ENERGY", 4) as u32;
 /// The energy buildings a player may have beyond its extractors before more extractors come first.
 const ENERGY_LEAD: u32 = knob!("ENERGY_LEAD", 1) as u32;
 /// More factories are built while metal piles up, to this many.
@@ -803,6 +810,10 @@ fn extractor_site_within(def: Def, builder: Unit, reach: i32, open: bool, memory
     let mut best: Option<(u32, u32, Cell)> = None;
     looked.listed = count;
     for &(dist, at) in &near[..count] {
+        // The commander takes no deposit that would lead it into an enemy's base (`caution`).
+        if builder.def().is_commander() && !crate::caution::allowed(builder, at) {
+            continue;
+        }
         if let Some(metal) = def.site_metal(at) {
             let score = metal * EXTRACTOR_WALK / (EXTRACTOR_WALK + dist as u32);
             if metal > 0 {
@@ -844,11 +855,11 @@ const SITE_TESTS: u32 = knob!("SITE_TESTS", 96) as u32;
 /// (`BARREN_MAKERS`), which builds its energy by the base and has no other. Around a base in a corner of the map
 /// three sites in four are off it, and they use the tests up within 20 cells: on Steel Jungle, where the first start
 /// is 13 cells from one edge and 18 from the other among buildings, a builder found sites for three wind generators
-/// and then none for a fourth or for a factory. It is 1 because the others change a match on an ordinary map: at
-/// 3 a base by an edge is laid out otherwise from its first buildings on, and at 2 a builder that found no site for
-/// an energy building, and helped at a building, now finds one (Greenhaven, from the first and from the tenth
-/// minute).
-const SITE_ON_MAP: u32 = knob!("SITE_ON_MAP", 1) as u32;
+/// and then none for a fourth or for a factory. It is 2: at 1 a player whose base is by an edge of the map wanted a
+/// second factory from the fifth minute, found no site for one in 45 searches a minute, and sat on a full store of
+/// metal with one factory to the end (Great Divide, the second start). At 3 a base by an edge is laid out otherwise
+/// from its first buildings on.
+const SITE_ON_MAP: u32 = knob!("SITE_ON_MAP", 2) as u32;
 
 /// The clear cells kept between two buildings: room for units to pass.
 const GAP: i32 = 3;
@@ -1056,7 +1067,7 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
                 base_site(def, if afield { builder.cell() } else { home }, builder, player, memory, now)
             }
         };
-        if let Some(at) = site {
+        if let Some(at) = site.filter(|&at| !builder.def().is_commander() || crate::caution::allowed(builder, at)) {
             game::order_build(builder, kind, at);
             let (first, size) = claim(at, def);
             let foot = def.footprint();
@@ -1137,6 +1148,11 @@ pub fn best_of(factory: Unit, test: impl Fn(Def) -> bool, rating: impl Fn(&Offer
     pick.map(|(offer, _)| offer)
 }
 
+/// Whether the player is changing to the second tier (`tier::changing`).
+pub fn changing() -> bool {
+    tier::changing()
+}
+
 /// What one of a factory's offers is worth: its type, and the marks a rolled unit has.
 fn worth_of(offer: &Offer, def: Def, factory: Def) -> f32 {
     worth(def) * offer.better(factory)
@@ -1145,6 +1161,10 @@ fn worth_of(offer: &Offer, def: Def, factory: Def) -> f32 {
 /// What an idle factory makes next: a constructor while the player is short of them, then of the fighting units worth
 /// making the one the player has fewest of for its worth.
 fn produce(factory: Unit, player: Player, c: &Census, world: &World) -> Option<Offer> {
+    // Sight: a scout the player is short of comes before anything else the factory can make but the first constructor.
+    if let Some(made) = crate::scout::produce(factory, c.constructors) {
+        return Some(made);
+    }
     // Second tier: an advanced factory makes its one constructor and nothing else.
     if let Some(made) = tier::produce(factory) {
         return made.and_then(|kind| offers(factory).find(|o| o.kind == kind));
@@ -1226,7 +1246,7 @@ fn distance(a: Cell, b: Cell) -> i32 {
 /// 2100 to 3000 of its health; the mod's, with 2540 to 3000, had been sent home from it 5, 4 and 5 seconds before,
 /// and home lay past the enemy commander or was where that was going. The two closed from 24 cells to 9, 6 and 10,
 /// the mod's commander died in one tick, and the enemy's in the next.
-const FLEE: i32 = knob!("FLEE", 0) as i32;
+const FLEE: i32 = knob!("FLEE", if crate::caution::ON { 6 } else { 0 }) as i32;
 /// How far the commander walks away at a time, in cells; how often it is sent on, in ticks; and how many cells
 /// farther off than it keeps the enemy commander must be before it goes back to work.
 const FLEE_STEP: i32 = 16;
@@ -1385,7 +1405,8 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             if !busy {
                 // Nothing to build: the nearest building that is not finished is helped along. (Second tier: but not
                 // the one that is waiting for its share of the metal.)
-                let near = |u: &Unit| (HELP_REACH == 0 || distance(u.cell(), builder.cell()) <= HELP_REACH) && !memory.barred(u.cell(), builder.kind()) && !tier::left_alone(*u, player);
+                let open = |u: &Unit| !builder.def().is_commander() || crate::caution::allowed(builder, u.cell());
+                let near = |u: &Unit| (HELP_REACH == 0 || distance(u.cell(), builder.cell()) <= HELP_REACH) && !memory.barred(u.cell(), builder.kind()) && !tier::left_alone(*u, player) && open(u);
                 let nearest = c.unfinished.iter().filter(near).min_by_key(|u| distance(u.cell(), builder.cell()));
                 if let Some(unfinished) = nearest {
                     if game::order_help(builder, unfinished) {

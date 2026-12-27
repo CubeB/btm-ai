@@ -18,9 +18,10 @@ local function report()
       end
       local metal, income, energy, power = Read.player(player, "metal", "metalIncome", "energy", "energyIncome")
       local made, burnt, kills, losses = Read.player(player, "metalMade", "energyMade", "kills", "losses")
+      local mw, ew = Read.player(player, "metalWasted", "energyWasted")
       Mod.log(string.format(
-        "report tick %d player %d units %d armed %d metal %.0f +%.1f energy %.0f +%.1f made_metal %.0f made_energy %.0f kills %d losses %d",
-        tick, player, units, armed, metal, income, energy, power, made, burnt, kills, losses))
+        "report tick %d player %d units %d armed %d metal %.0f +%.1f energy %.0f +%.1f made_metal %.0f made_energy %.0f kills %d losses %d wasted %.0f %.0f",
+        tick, player, units, armed, metal, income, energy, power, made, burnt, kills, losses, mw or 0, ew or 0))
       if by_type then
         local names = {}
         for name in pairs(has) do names[#names + 1] = name end

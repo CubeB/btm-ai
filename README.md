@@ -30,8 +30,9 @@ plays by its rules: it builds from its factories' slots only, pays for its rolls
 
 | Level | What it does |
 | --- | --- |
+| `All-seeing` | as hard, but it reads where every enemy unit is (what `Hard` was before) |
 | `Hard` | everything; the one it has when none is chosen |
-| `Fair` | as hard, but it knows of the enemy only what its own units and radars have seen |
+| `Fair` | the same as `Hard` (kept so that a match set up with it loads) |
 | `Normal` | no bombers and no raiders, and the D-gun only when the commander is in danger |
 | `Easy` | as normal, with no D-gun, no gun towers, and a strike on the commander only by a wave of twelve |
 
@@ -39,6 +40,29 @@ Every level is stronger than the game's own computer player. Over four maps, one
 won 8, `Normal` 6 and `Fair` 6; none lost, and the other 4 had not ended after 30000 ticks. `Hard` against `Normal`, on two of
 the maps, won 1 of 4, and the other 3 had not ended. These are too few to rank the levels by. What a level changes is what a
 person has to deal with, and none has been measured against people.
+
+**The match log** (`src/matchlog.rs`). With the setting `match_log` on (off by default), in a match with at least one person, the normal build writes what happened on
+btm's error stream, which btm-lobby keeps in a file for each match. `python matchlog.py LOG ...` prints a timeline, a
+table for each player and the AI's weak spots. It reads the game and what the AI keeps, and changes neither.
+
+**Limited sight.** Every level but `All-seeing` knows of the enemy only what its own units, radars and memory tell it
+(`src/sight.rs`), and scouts (`src/scout.rs`): one cheap fast ground unit (the first thing a vehicle plant makes) and one
+scout plane, one more of each against several enemies, to the start positions the map names (not who began where), then
+to the squares not seen for longest, the enemy's buildings first. What it still knows beyond a person: a remembered
+unit's death, at once; sight is a circle, with no hills and no jamming.
+
+Measured with `quick.py` (32 matches of 15 minutes, 8 maps, Hard):
+
+- The first scout is out at minute 1.3 and the enemy base known at 4.3. (In 1.4 no ground scout was ever built: a
+  type's speed is a 16.16 number and was read as a float.)
+- Against 1.3 on `Fair`, the same limits, it is even (lead 0.47 against 0.53, within noise), with 1.0 waves a match
+  against none. Against 1.3 on `Hard`, which sees everything, it is behind.
+- Against itself on `All-seeing` it is behind: lead 0.40 against 0.60, a little over half the metal income, 0.5 waves
+  against 1.7. That is the price of not knowing, not yet won back.
+- Left out, no gain: two scouts of each kind replaced after 45 s (worse: lead 0.35 against 0.38, waves 0.31 against
+  0.47); a target's cover by known towers counting against it; taking an unseen enemy to be as big as oneself; raiders
+  looking for targets while scouts are out.
+- On Seven Islands with four players, one of the four had found nobody after 15 minutes.
 
 ## Building it
 
@@ -69,7 +93,7 @@ What a handler module may not do shaped the rest:
   stand (`Def::site_metal`) are written here, from btm's `specs/orders.md`, `specs/units.md` and `specs/map.md`.
 - **What it sends is done after the call.** So the orders given in a turn are remembered for the rest of it (`GIVEN` in
   `src/game.rs`): a unit that has just been given an order is not free for the next part of the turn.
-- **Its data and its stack share 32768 bytes.** `pack.py` refuses a build whose data leaves the stack less than 17 KB of them.
+- **Its data and its stack share 32768 bytes.** `pack.py` refuses a build whose data takes more than 17408 of them, which leaves the stack 15360.
   The most a turn used, over 27000 ticks on four maps at `Hard` and `Fair`, was 9708 bytes, and with Factory Roulette 10448 (9000 ticks on
   one map).
 - **A call has a budget of steps** (`fuel_budget` in `mod.json`), and a mod that runs out of it is dropped for the match. The
@@ -154,6 +178,12 @@ on every map the game has), two seeds, both seats: 64 matches. More seeds add li
 map and seat only slightly. One run's score (a win 1, a match not ended a half) is right to about 0.06 either way,
 so a score between 0.45 and 0.6 is run again on more seeds before it is believed.
 
+**A quick test.** `python quick.py BASE [NEW]` plays a build (a git ref, or `.` for the source) head to head against
+another on eight maps, both seats, ARM and CORE, for 15 minutes of game time each, and prints one table in about two
+minutes: who is ahead, the economy, the second tier, scouts, waves, the commanders, the stack and, with a match runner
+that counts them (`CORE_COSTS`), the most steps of a tick. A difference marked `~` means nothing. It needs `BTM` and
+`TA_GAME` as `arena.py` does, and `CORE` to name another runner.
+
 **A knob** is a constant that can be set when the mod is built (`src/knob.rs`): `KNOB_WAVE_SIZE=8 sh build.sh`. A
 change goes behind one, off, and is turned on by default when it has won. With no knob set a build is the mod as it
 is, which a refactor is checked by: a build that plays as the one before gives exactly mirrored results against it,
@@ -177,6 +207,17 @@ level `Hard`, and the other levels where those do not set them.
 
 `units.py` rates each unit type (see "What the units are worth"), from the types that the referee prints with its setting `defs`.
 
+## The opening's energy
+
+The opening is two extractors and **four** energy buildings before the first factory (`OPENING_ENERGY`; it was two,
+with which the energy store stood empty from about the first minute to the third while metal lay unused). By
+`quick.py` against the build with two (2026-12-27): on the eight usual maps (32 matches of 15 minutes) no energy 13% of
+the time against 10%, 20 armed units at the end against 17, 4.2 units made a minute before the second tier against 3.8;
+on eight other maps and two other seeds (64 matches of 10 minutes) no energy 16% against 11% and the first fighting unit
+25 seconds sooner, the rest the same. Five did no better than four. Three extractors before the factory was worse (18
+armed units against 21). Counting the energy that a building takes to build in the choice between solar and wind
+changed no match, and was left out.
+
 ## From here on: how it came to play as it does
 
 What follows was written from 2026-12-18 to 2026-12-24, while the mod was a patch to btm's core. The rules it describes are the
@@ -191,7 +232,7 @@ The unit types are told apart by what their definitions say (what they build, ma
 either side and added units work.
 
 - **Economy** (`src/plan.rs`). Each second one idle builder is given the most needed of: energy while building has
-  stalled, two extractors and two energy buildings for the opening, the first factory, gun towers in front of the base
+  stalled, two extractors and four energy buildings for the opening, the first factory, gun towers in front of the base
   (one a factory, to four), more factories while metal piles up (to five, a second of a cheap one before the first of a
   dear one), and otherwise another extractor, without limit; with no site left for one, a metal maker while energy is to
   spare. A builder with nothing to build helps finish the nearest unfinished building. A builder that found no way to
@@ -965,9 +1006,11 @@ Fields won at 35310 and ahead by 47 units to 27, Hundred Isles won at 13140 and 
   and 18 from the other, among buildings. Three sites in four of a ring around it are off the map and used up the
   96 placement tests within 20 cells: with the makers' energy to build, a builder found sites for three wind
   generators and none for a fourth or for a factory, and the player had four units after 20 minutes. Where a search
-  finds no site at all it is now made once more with the sites off the map passed over, for a player whose start
-  has no deposit only: for every player (`SITE_ON_MAP` 2) Greenhaven changes from tick 16800, where a builder that
-  had found no site for an energy building finds one, and with the first search itself so (3) from tick 1800.
+  finds no site at all it is now made once more with the sites off the map passed over. That was at first for a
+  player whose start has no deposit only (`SITE_ON_MAP` 1), and is for every player since 1.5 (2): at the second start
+  of Great Divide, by the map's edge, a second factory was the first want from the fifth minute, up to 45 searches a
+  minute found no site for it, and the metal store was full with one factory to the end. With it the second factory
+  stands by minute 6. With the first search itself so (3) Greenhaven changes from tick 1800.
 
 A build with no knob set plays Greenhaven and Painted Desert (first start, against the game's own player) as the
 build before it, byte for byte in the reports of every 20 seconds.
@@ -1469,6 +1512,19 @@ Fighters from the aircraft plant (up to eight) added nothing and are not in. Few
 raider here is the mod itself, which keeps its bombers from what anti-air covers: part of the gain is that it is held
 off, which a person with bombers need not be. Without a raid it plays no worse: 14 won, 13 lost, 37 not ended against
 the build before, and 59 won, none lost of 64 against the game's own AI.
+
+**The commander stays on its own side** (`CAUTION`). It is given no work and no quarry in an enemy's base or by a
+straight way through one (`KEEP_OFF` 32 cells from a building), goes no farther than `ROAM` 128 cells from its start,
+does not walk up to what it D-guns beyond a short way, and backs off from an enemy commander beyond the blast of a death
+(`FLEE` 6). With limited sight the farthest start position it has never looked at counts as an enemy building
+(`CAUTION_GUESS`). `ROAM` 64 starved the economy: with `quick.py v1.3 . --base-level Fair` (32 matches of 15 minutes)
+the lead was 0.44 and metal a minute 438 against 561; at 128 it is 0.50, and 518 against 487. Counting every unlooked-at
+start of a map (up to ten) cost about as much; `KEEP_OFF` 16 and `AT_HOME` 40 changed nothing. `commander.py` with
+`--meter` counts where it went and how it died.
+
+**Pressure through the change to the second tier** (`TIER2_PRESS`, off). Factories of the first tier going on while a
+building of the second goes up, with shorter waits for waves: within noise over 32 matches of 25 minutes (lead 0.46
+with it and without), so it is not in.
 
 ## Where the builders' time goes
 

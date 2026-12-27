@@ -19,6 +19,9 @@ const HUNT_DANGER: f32 = crate::knob::knob!("HUNT_DANGER", 450);
 /// left its reach is withdrawn (0: neither).
 const LEASH: i32 = crate::knob::knob!("LEASH", 30) as i32;
 
+/// Whether the commander walks up to an enemy at its base (`COM_WALK`).
+const WALK: bool = crate::knob::knob!("COM_WALK", 1) != 0.0;
+
 /// How many of the player's fighting units, and of the enemy's units near them, are looked at in a pass.
 const FIGHTERS: usize = 256;
 pub const FOES: usize = 256;
@@ -215,12 +218,15 @@ fn dgun(slot: u32, world: &World, f: &Field) {
     let (cell, home) = (commander.cell(), world.home);
     let far_home = (cell.x - home.x).abs().max((cell.y - home.y).abs());
     let leashed = LEASH > 0 && far_home > LEASH;
+    // With `caution` it does not hunt: it walks up to what has come to its base and to nothing beyond `LEASH`, and with
+    // `COM_WALK` 0 to nothing at all.
+    let walk = if crate::caution::ON && !WALK { MARGIN } else { HUNT };
     // An order to fire at an enemy takes the commander after it for as long as it lives. One whose enemy has left
     // the reach or the player's sight, or has led the commander too far from its base, is withdrawn by sending the
     // commander home.
     if LEASH > 0 {
         let chased = commander.order_target().filter(|t| t.owner() != slot && !me.allied_with(t.owner()));
-        if chased.is_some_and(|t| !sight::visible(t) || !within(at, place(t), range + if leashed { MARGIN } else { HUNT })) {
+        if chased.is_some_and(|t| !sight::visible(t) || !within(at, place(t), range + if leashed { MARGIN } else { walk })) {
             game::order_move(commander, army::world_pos(home));
             return;
         }
@@ -235,7 +241,7 @@ fn dgun(slot: u32, world: &World, f: &Field) {
         return;
     }
     // At will, only armed enemies are fired at; a few of them are walked up to, a wave is not.
-    let reach = range + if level().dgun >= 3 && !leashed && threat * HUNT_DANGER < health { HUNT } else { MARGIN };
+    let reach = range + if level().dgun >= 3 && !leashed && threat * HUNT_DANGER < health { walk } else { MARGIN };
     let blast = f
         .foes()
         .filter(|foe| foe.commander)
@@ -244,7 +250,9 @@ fn dgun(slot: u32, world: &World, f: &Field) {
         return;
     }
     let mut best: Option<(f32, Unit)> = None;
-    for foe in f.foes().filter(|foe| !foe.commander && (level().dgun < 2 || foe.armed) && within(at, foe.pos, reach)) {
+    // Out of the D-gun's reach it walks up only where it may go (`caution`).
+    let open = |foe: &Foe| within(at, foe.pos, range + MARGIN) || crate::caution::allowed(commander, foe.unit.cell());
+    for foe in f.foes().filter(|foe| !foe.commander && (level().dgun < 2 || foe.armed) && within(at, foe.pos, reach) && open(foe)) {
         let group: f32 = f.foes().filter(|o| o.armed && within(o.pos, foe.pos, GROUP)).map(|o| o.firepower).sum();
         if group > 0.0 && best.is_none_or(|(b, _)| group > b) {
             best = Some((group, foe.unit));

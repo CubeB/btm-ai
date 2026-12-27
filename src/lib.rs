@@ -11,15 +11,18 @@
 mod air;
 mod army;
 mod audit;
+mod caution;
 mod energy;
 mod fight;
 mod game;
 mod keep;
 mod knob;
 mod level;
+mod matchlog;
 mod plan;
 mod raid;
 mod roulette;
+mod scout;
 mod sight;
 mod terrain;
 
@@ -41,9 +44,10 @@ struct PlayerState {
     army: army::Memory,
     air: air::Memory,
     sea: plan::sea::Memory,
+    scout: scout::Memory,
 }
 
-const NO_PLAYER: PlayerState = PlayerState { plan: plan::NO_MEMORY, army: army::NO_MEMORY, air: air::NO_MEMORY, sea: plan::sea::NO_MEMORY };
+const NO_PLAYER: PlayerState = PlayerState { plan: plan::NO_MEMORY, army: army::NO_MEMORY, air: air::NO_MEMORY, sea: plan::sea::NO_MEMORY, scout: scout::NO_MEMORY };
 static mut STATE: PlayerState = NO_PLAYER;
 
 const KEPT: usize = size_of::<PlayerState>();
@@ -85,6 +89,7 @@ fn begin() {
     game::begin();
     audit::clear();
     sight::begin();
+    scout::begin();
     army::begin();
     air::begin();
     plan::begin();
@@ -106,6 +111,7 @@ pub extern "C" fn game_frame(_hook: i32, args: *const i32, _count: i32, _current
     // SAFETY: the engine gives the hook's two words at `args`: the tick, and its phase.
     let phase = unsafe { args.add(1).read() };
     let player = phase / PHASES_A_PLAYER;
+    matchlog::frame(phase);
     if phase % PHASES_A_PLAYER == 0 && plays(player) {
         keep::wipe();
         turn(player as u32);
@@ -122,6 +128,8 @@ fn turn(player: u32) {
     // SAFETY: the module runs on one thread, and `load` and `save` hold no reference to it.
     pass(player, unsafe { &mut *(&raw mut STATE) });
     keep::save(player);
+    // SAFETY: as above.
+    matchlog::turn(player, unsafe { &*(&raw const STATE) });
     game::tell(player);
 }
 
@@ -134,16 +142,21 @@ fn pass(player: u32, s: &mut PlayerState) {
         sight::update(player, now);
     }
     let world = army::look(player, home, s.army.stuck());
+    caution::begin(world.home);
     air::look(player, &mut s.air, &world);
     plan::sea::look(player, &mut s.sea, &world, s.army.stuck(), now);
     army::navy(plan::sea::navy());
+    scout::pass(player, &mut s.scout, &world, |unit| s.army.in_wave(unit), now);
     plan::pass(player, &mut s.plan, &world, now);
+    scout::commit(&mut s.scout, now);
     raid::pass(player, &s.army, &world, now);
     army::pass(player, &mut s.army, &world, now);
     air::pass(player, &mut s.air, &world);
     plan::sea::pass(player, &mut s.sea, &world, now);
     sight::scout(player, &world);
     fight::pass(player, &world);
+    // The commander: whatever the parts above ordered it to do, it does not go into an enemy's base.
+    caution::pass(player, &world);
     sight::trace(player);
     air::trace(&s.air);
     plan::sea::trace(&s.sea, &world);
