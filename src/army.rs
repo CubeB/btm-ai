@@ -629,6 +629,8 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     let full = wave::LOOKS && wave::full(me);
     let guard = if wave::GARRISON > 0 { wave::guard(world, memory, &base, full, goes, army) } else { wave::NO_GUARD };
     let stays = |unit: Unit| guard.has(unit) || (HOMEWARD && distance(unit.cell(), world.home) > DEFEND);
+    // Escort: units that wait for the next wave cover the constructors at work near them, away from the base.
+    let escorts = crate::escort::assign(slot, world, || army().filter(|u| !memory.in_wave(*u) && !guard.has(*u)));
     // The wave has a target of its own, and another when that is gone; with none that it is strong enough for it comes
     // home (`aimless`), but with the metal store full it goes on all the same.
     let mut aimless = false;
@@ -732,7 +734,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     let returning = HOMEWARD
         && memory.regroup
         && now.wrapping_sub(memory.since) < RETURN_WAIT
-        && army().any(|u| goes(u.def()) && !memory.in_wave(u) && distance(u.cell(), world.home) > DEFEND);
+        && army().any(|u| goes(u.def()) && !memory.in_wave(u) && escorts.with(u).is_none() && distance(u.cell(), world.home) > DEFEND);
     let mut leaves = !memory.attacking && !ended && !losing && !shut && !returning && (ready >= WAVE_SIZE || (ready >= WAVE_LEAST && now.wrapping_sub(memory.since) >= PATIENCE));
     // A wave leaves for what it is strong enough for, or whatever the odds when the metal store is full.
     if wave::WAVE_ODDS > 0.0 && leaves {
@@ -870,8 +872,6 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     let turns_back = holds && !memory.holding;
     memory.holding = holds;
     let line = attacker.filter(|_| holds).map(|a| wave::line(slot, world.home, cell(a)));
-    // Escort: units that wait for the next wave cover the constructors at work near them, away from the base.
-    let escorts = crate::escort::assign(slot, world, || army().filter(|u| !memory.in_wave(*u) && !guard.has(*u)));
     for unit in army() {
         let goes = goes(unit.def());
         // A wave called back to defend the base goes for what attacks it.
@@ -906,6 +906,15 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             }
             continue;
         }
+        // An escort minds its constructor, and with an enemy at the base it goes for that like the rest.
+        if let Some(constructor) = escorts.with(unit).filter(|_| !memory.in_wave(unit)) {
+            match world.intruder {
+                None => crate::escort::follow(slot, unit, constructor),
+                Some(intruder) if unit.free() || crate::escort::elsewhere(unit, cell(intruder)) => strike(unit, intruder),
+                Some(_) => {}
+            }
+            continue;
+        }
         if !unit.free() {
             continue;
         }
@@ -913,8 +922,6 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             send(unit);
         } else if let Some(intruder) = world.intruder {
             strike(unit, intruder);
-        } else if let Some(constructor) = escorts.with(unit) {
-            crate::escort::follow(slot, unit, constructor);
         } else if distance(unit.cell(), rally) > RALLY_NEAR {
             game::order_move(unit, world_pos(rally));
         }

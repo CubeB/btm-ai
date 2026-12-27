@@ -137,14 +137,14 @@ pub fn refuses(builder: Unit, want: Want, memory: &super::Memory) -> bool {
 /// Whether the commander leaves an extractor's site to a constructor: one far from the base that a constructor can get
 /// to, any while the commander guards, and early on one that is idle or, unless the commander has nothing else to do
 /// (`spare`), nearer to it. Its search passes such a site over and goes on to the next.
-pub fn left_to_crew(builder: Unit, at: Cell, spare: bool, memory: &super::Memory) -> bool {
+pub fn left_to_crew(builder: Unit, at: Cell, spare: bool, threats: &danger::Threats, memory: &super::Memory) -> bool {
     let found = seen();
     let Some(home) = memory.anchor else { return false };
     if !(found.homebound || found.early) || !builder.def().is_commander() || distance(at, home) <= HOME_WORK {
         return false;
     }
     Player::of_slot(builder.owner()).units().any(|u| {
-        let can = crew(u) && distance(u.cell(), at) <= EXTRACTOR_REACH[1] && terrain::joined(u.cell(), at) && !memory.barred(at, u.kind());
+        let can = crew(u) && distance(u.cell(), at) <= EXTRACTOR_REACH[1] && terrain::joined(u.cell(), at) && !memory.barred(at, u.kind()) && !threats.blocked(u.cell(), at);
         can && (found.homebound || u.free() || u.guard().is_some() || (!spare && distance(u.cell(), at) < distance(builder.cell(), at)))
     })
 }

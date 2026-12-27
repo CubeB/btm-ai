@@ -19,8 +19,9 @@ const ALL: usize = knob!("ESCORTS_MOST", 3) as usize;
 const NEAR: i32 = knob!("ESCORT_NEAR", 40) as i32;
 /// They stay within this many cells of it.
 const BY: i32 = 6;
-/// An enemy this near the constructor is gone for.
+/// An enemy this near the constructor is gone for, and followed no farther from it than `LEASH`.
 const THREAT: i32 = 20;
+const LEASH: i32 = 28;
 
 fn distance(a: Cell, b: Cell) -> i32 {
     (a.x - b.x).abs().max((a.y - b.y).abs())
@@ -63,13 +64,26 @@ impl Escorts {
     }
 }
 
-/// What an escort with no order does: goes for an enemy near its constructor, or else goes to it.
+/// What an escort does: goes for an enemy near its constructor, or else goes to it. One that an enemy led away from it, or
+/// that is on its way somewhere else, is called back.
 pub fn follow(slot: u32, unit: Unit, constructor: Unit) {
     let at = constructor.cell();
-    let threat = |k: &sight::Known| k.def.mobile() && k.def.armed() && !k.def.flies() && !k.def.is_commander() && !k.unfinished && k.fresh() && distance(k.cell, at) <= THREAT;
-    if let Some(enemy) = sight::enemy(slot).filter(threat).min_by_key(|k| distance(k.cell, at)) {
-        army::strike(unit, enemy.unit);
-    } else if distance(unit.cell(), at) > BY {
+    let out = distance(unit.cell(), at);
+    let going = unit.going_to();
+    // By the constructor a unit may be on its way for good, to a cell that something stands on.
+    if unit.free() || (going.is_some() && out <= BY) {
+        let threat = |k: &sight::Known| k.def.mobile() && k.def.armed() && !k.def.flies() && !k.def.is_commander() && !k.unfinished && k.fresh() && distance(k.cell, at) <= THREAT;
+        if let Some(enemy) = sight::enemy(slot).filter(threat).min_by_key(|k| distance(k.cell, at)) {
+            army::strike(unit, enemy.unit);
+        } else if out > BY {
+            crate::game::order_move(unit, army::world_pos(at));
+        }
+    } else if going.map_or(out > LEASH, |to| distance(to, at) > 2 * BY) {
         crate::game::order_move(unit, army::world_pos(at));
     }
+}
+
+/// Whether an escort is on its way to its constructor, or by it, and not to an enemy near home: it is called back.
+pub fn elsewhere(unit: Unit, intruder: Cell) -> bool {
+    unit.going_to().is_some_and(|to| distance(to, intruder) > 2 * BY)
 }

@@ -262,7 +262,7 @@ either side and added units work.
   (`CREW_DANGER`, 900 ticks: one Peewee or Flash is enough), but the player's own fighting units and gun towers within 12
   cells (`CREW_COVER`) are taken off the enemies' firepower. So a constructor that is covered works on, and one that is
   not leaves: for the nearest fighting unit or gun tower that is safe and that it gets to before the enemy does, or
-  else home. In turn up to two fighting units near a constructor at work away from the base go with it (`src/escort.rs`,
+  else home. An extractor left unfinished so is finished later by a constructor within 72 cells. In turn up to two fighting units near a constructor at work away from the base go with it (`src/escort.rs`,
   `ESCORTS`; three for a player, `ESCORTS_MOST`) and go for an enemy that comes near it. They are units that wait for the
   next wave, and leave with it.
 - **Defences** (`src/guard.rs`, `src/wall.rs`). The plan's gun towers go just outside the outermost buildings of the base, on

@@ -293,7 +293,7 @@ impl Memory {
 
     /// Whether a builder of a type could not get to a place, or to one beside it, or was lately driven from it.
     fn barred(&self, at: Cell, kind: u32) -> bool {
-        UNSTICK > 0 && self.bars.iter().any(|b| b.kind == kind as u16 && distance(b.at, at) <= SITE_CLEAR && !b.over())
+        self.bars.iter().any(|b| b.kind == kind as u16 && distance(b.at, at) <= SITE_CLEAR && !b.over())
     }
 
     fn fresh(&self, now: u32) -> impl Iterator<Item = &Site> {
@@ -921,7 +921,7 @@ fn extractor_site_within(def: Def, builder: Unit, reach: i32, open: bool, spare:
         if let Some(metal) = def.site_metal(at) {
             // Danger: nor to one with enemies on the way. Work: nor the commander to one that it leaves to a constructor.
             let centre = Cell { x: at.x + foot.x / 2, y: at.y + foot.y / 2 };
-            if threats.across(from, centre) || memory.is_some_and(|m| work::left_to_crew(builder, centre, spare, m)) {
+            if threats.across(from, centre) || memory.is_some_and(|m| work::left_to_crew(builder, centre, spare, &threats, m)) {
                 looked.unsafe_seen = true;
                 continue;
             }
@@ -1158,6 +1158,12 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
     // Vent: the plant goes where the vent is.
     if want == Want::Vent {
         return vent::build(builder, player, memory, world, now);
+    }
+    // Danger: an extractor that its builder was driven from is finished before another is begun.
+    if want == Want::Extractor {
+        if danger::left_extractor(builder, player, memory).is_some_and(|begun| game::order_help(builder, begun)) {
+            return true;
+        }
     }
     // Guard: outside the base towards the enemy, or where a tower was lost, and none while the enemy is still there.
     let tower = if want == Want::Tower { memory.guard.tower_place(player, world, now) } else { None };
@@ -1456,7 +1462,6 @@ fn recall_commander(commander: Unit, memory: &mut Memory, world: &World, now: u3
         HOME_RAIDED
     } else if danger::here(commander, world.home) {
         // Danger: units and towers that would soon kill it where it stands, wherever that is.
-        memory.avoid(commander, world.home, now);
         HOME_NEAR
     } else {
         return false;
@@ -1466,6 +1471,8 @@ fn recall_commander(commander: Unit, memory: &mut Memory, world: &World, now: u3
     }
     if now.wrapping_sub(memory.recalled) >= RECALL_EVERY {
         memory.recalled = now;
+        // Danger: or it is sent to the same place again as soon as it is home.
+        memory.avoid(commander, world.home, now);
         game::order_move(commander, crate::army::world_pos(world.home));
     }
     true
@@ -1549,8 +1556,8 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
                 busy = build(builder, Want::Extractor, true, player, memory, world, now);
             }
             // Work: with nothing to build and nothing to help, a factory is guarded.
-            if !busy {
-                work::guard(builder, player, world, now);
+            if !busy && !work::guard(builder, player, world, now) {
+                danger::come_home(builder, world.home);
             }
         }
     }

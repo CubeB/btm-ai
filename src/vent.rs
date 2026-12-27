@@ -79,7 +79,7 @@ pub fn wanted(player: Player, memory: &super::Memory, now: u32) -> bool {
 
 /// Whether an unfinished building is left: none of the player's builders builds it or helps to. Its builder was killed
 /// or called away, and nothing else brings one back to a plant far from the base.
-fn left(plant: Unit, player: Player) -> bool {
+pub fn left(plant: Unit, player: Player) -> bool {
     let works = |u: Unit| u.order().is_some_and(|o| (o.kind() == game::ORDER_BUILD || o.kind() == game::ORDER_HELP) && o.target() == Some(plant));
     !player.units().any(|u| u.def().mobile() && works(u))
 }

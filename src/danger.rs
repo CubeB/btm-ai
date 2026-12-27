@@ -202,10 +202,23 @@ impl Threats {
         })
     }
 
-    /// Whether a builder at one place gets to another before any of the enemies near it does.
+    /// Whether an enemy tower bars the straight way from one place to another: the way enters its reach, or from within
+    /// it leads nearer to the tower. (Not one that reaches the way within the base alone.)
+    pub fn blocked(&self, from: Cell, to: Cell) -> bool {
+        let (dx, dy) = (to.x - from.x, to.y - from.y);
+        let steps = (dx.abs().max(dy.abs()) / STRIDE).max(1);
+        let way = |i: i32| Cell { x: from.x + (dx * i).checked_div(steps).unwrap_or(0), y: from.y + (dy * i).checked_div(steps).unwrap_or(0) };
+        self.spots.iter().take(self.count).filter(|s| s.tower).any(|s| {
+            let far = |at: Cell| distance(Cell { x: s.x as i32, y: s.y as i32 }, at);
+            let within = s.reaches(from, 0);
+            (1..=steps).map(way).filter(|&at| self.home.is_none_or(|home| distance(at, home) > BASE)).any(|at| if within { far(at) < far(from) - 2 } else { s.reaches(at, 0) })
+        })
+    }
+
+    /// Whether a builder at one place gets to another before any of the enemies near it that move does.
     fn first_to(&self, from: Cell, to: Cell) -> bool {
         let walk = distance(from, to);
-        self.spots.iter().take(self.count).filter(|s| s.fire > 0.0).all(|s| distance(Cell { x: s.x as i32, y: s.y as i32 }, to) >= walk)
+        self.spots.iter().take(self.count).filter(|s| s.fire > 0.0 && !s.tower).all(|s| distance(Cell { x: s.x as i32, y: s.y as i32 }, to) >= walk)
     }
 
     /// The nearest enemy to a place.
@@ -306,18 +319,50 @@ fn refuge(unit: Unit, near: &Threats, player: Player, world: &World) -> Cell {
     let safe = |u: &Unit| {
         let to = u.cell();
         let fights = !u.def().mobile() || (crate::army::is_fighter(u.def()) && !crate::raid::holds(player.slot(), *u));
-        fights && covers(*u) && distance(at, to) < far && terrain::joined(at, to) && !threats.deadly(threats.fire(to, 0)) && threats.first_to(at, to)
+        fights && covers(*u) && distance(at, to) < far && terrain::joined(at, to) && !threats.deadly(threats.fire(to, 0)) && threats.first_to(at, to) && !threats.blocked(at, to)
     };
     if let Some(friend) = player.units().filter(safe).min_by_key(|u| distance(at, u.cell())) {
         // Beside it, on the side towards home, and not on the ground it stands on.
         let to = friend.cell();
         let beside = Cell { x: to.x + 3 * (home.x - to.x).signum(), y: to.y + 3 * (home.y - to.y).signum() };
-        return if terrain::joined(at, beside) { beside } else { to };
+        return if terrain::joined(at, beside) && !threats.deadly(threats.fire(beside, 0)) { beside } else { to };
     }
-    if threats.first_to(at, home) {
+    if threats.first_to(at, home) && !threats.blocked(at, home) {
         return home;
     }
     near.nearest(at).and_then(|enemy| flee_to(unit, enemy, home)).unwrap_or(home)
+}
+
+/// Sends a builder home that has found nothing to do on its side of an enemy tower: everything beyond is passed over for
+/// it (`Threats::across`), and it would stand there for as long as the tower does. It takes the risk of the way once.
+pub fn come_home(builder: Unit, home: Cell) {
+    let at = builder.cell();
+    let far = distance(at, home);
+    if minds(builder) == 0 || far <= BASE {
+        return;
+    }
+    let threats = Threats::sites(builder, at, far, Some(home));
+    if threats.blocked(at, home) && threats.first_to(at, home) {
+        game::order_move(builder, crate::army::world_pos(home));
+    }
+}
+
+/// An extractor away from the base that was begun and left, for a constructor to finish: the one that began it was
+/// driven off or killed. Its deposit counts as taken, so no search finds it.
+pub fn left_extractor(builder: Unit, player: Player, memory: &super::Memory) -> Option<Unit> {
+    if CREW == 0 || !work::crew(builder) {
+        return None;
+    }
+    let from = builder.cell();
+    let far = EXTRACTOR_REACH[0];
+    let left = |u: &Unit| {
+        let at = u.cell();
+        let begun = u.unfinished() && !u.def().mobile() && u.def().extracts_metal() && !u.def().needs_water();
+        begun && distance(from, at) <= far && !memory.barred(at, builder.kind()) && !tier::left_alone(*u, player) && terrain::joined(from, at) && vent::left(*u, player)
+    };
+    let found = player.units().filter(left).min_by_key(|u| distance(from, u.cell()))?;
+    let threats = Threats::sites(builder, from, far, memory.anchor);
+    (!threats.bars(found.cell()) && !threats.across(from, found.cell())).then_some(found)
 }
 
 /// Until which second of the match a place that a builder was driven from at `now` is left alone.
