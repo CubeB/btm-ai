@@ -1159,7 +1159,8 @@ fn produce(factory: Unit, player: Player, c: &Census, world: &World) -> Option<O
     let constructors = if c.fighters < FIGHTERS_FIRST { EARLY_CONSTRUCTORS.min(CONSTRUCTORS) } else { kept };
     // Second tier: one more while a constructor is kept at the advanced factory (`tier::spare`).
     if c.constructors < constructors + metal_rich(player) as u32 + tier::spare() {
-        if let Some(made) = best_of(factory, |d| is_constructor(d) && !d.flies(), |_, d| -d.metal_cost()) {
+        // Second tier: an advanced constructor is not one of these, and the advanced factory makes it only once.
+        if let Some(made) = best_of(factory, |d| is_constructor(d) && !d.flies() && !tier::advanced(d), |_, d| -d.metal_cost()) {
             return Some(made);
         }
     }
