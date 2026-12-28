@@ -21,6 +21,16 @@ pub(crate) const WAVE_SIZE: u32 = crate::knob::knob!("WAVE_SIZE", 6) as u32;
 /// After this long gathering a smaller army leaves too, in ticks (2 minutes), if it has at least `WAVE_LEAST`.
 const PATIENCE: u32 = crate::knob::knob!("PATIENCE", 3600) as u32;
 pub(crate) const WAVE_LEAST: u32 = crate::knob::knob!("WAVE_LEAST", 3) as u32;
+/// Waves are larger the longer the match lasts: one unit more for every so many minutes, to so many (0: they are not). The
+/// smallest wave grows half as fast, to half as many.
+const WAVE_GROWS: u32 = crate::knob::knob!("WAVE_GROWS", 4) as u32;
+const WAVE_GROWN: u32 = crate::knob::knob!("WAVE_GROWN", 8) as u32;
+
+/// So much more for every so many ticks of the match, to `most`.
+fn growth(now: u32, minutes: u32, most: u32) -> u32 {
+    now.checked_div(1800 * minutes).unwrap_or(0).min(most)
+}
+
 /// A wave with fewer units left than this is over.
 const WAVE_SPENT: u32 = crate::knob::knob!("WAVE_SPENT", 3) as u32;
 /// A wave out for at least `WORN_OUT` ticks (a minute) and worn down to `WORN` of the most it has had comes home to
@@ -614,6 +624,54 @@ fn strike(unit: Unit, enemy: Unit) {
     }
 }
 
+/// The extractors far from the base with a unit each (0: none): those that no gun tower covers. A unit that waits for
+/// the next wave guards them for nothing, where a tower would cost its metal at each.
+const SENTRIES: usize = crate::knob::knob!("SENTRIES", 2) as usize;
+/// An extractor farther from the base than this is far, and a gun tower this near one covers it, in cells.
+const SENTRY_OUT: i32 = crate::knob::knob!("SENTRY_OUT", 40) as i32;
+const COVERED: i32 = 14;
+/// A sentry comes from no farther than this, and stays within so many cells of its extractor.
+const SENTRY_REACH: i32 = 80;
+const BY: i32 = 6;
+const MOST_SENTRIES: usize = 4;
+
+/// Which unit of `idle` stands by which extractor. Nothing is kept of it: at each pass the units that are at an extractor,
+/// or on their way to it, are chosen for it first.
+fn sentries<I: Iterator<Item = Unit>>(me: Player, home: Cell, idle: impl Fn() -> I) -> [Option<(Unit, Unit)>; MOST_SENTRIES] {
+    let mut pairs: [Option<(Unit, Unit)>; MOST_SENTRIES] = [None; MOST_SENTRIES];
+    let covered = |at: Cell| me.units().any(|u| !u.def().mobile() && u.def().armed() && distance(u.cell(), at) <= COVERED);
+    let bare = |u: &Unit| u.def().extracts_metal() && !u.def().mobile() && !u.unfinished() && distance(u.cell(), home) > SENTRY_OUT && !covered(u.cell());
+    for i in 0..SENTRIES.min(MOST_SENTRIES) {
+        let guarded = |e: Unit| pairs.iter().flatten().any(|&(_, by)| distance(by.cell(), e.cell()) <= COVERED);
+        // The farthest out first.
+        let Some(extractor) = me.units().filter(|u| bare(u) && !guarded(*u)).max_by_key(|u| distance(u.cell(), home)) else { break };
+        let at = extractor.cell();
+        let fits = |u: &Unit| !u.def().flies() && distance(u.cell(), at) <= SENTRY_REACH && !pairs.iter().flatten().any(|p| p.0 == *u) && terrain::joined(u.cell(), at);
+        let there = |u: &Unit| distance(u.cell(), at) <= BY || u.going_to().is_some_and(|to| distance(to, at) <= BY);
+        let Some(unit) = idle().filter(fits).min_by_key(|u| (!there(u), u.def().metal_cost() as i32)) else { continue };
+        pairs[i] = Some((unit, extractor));
+    }
+    pairs
+}
+
+/// What a sentry does: goes for an enemy near its extractor, and else goes to it.
+fn stand_by(slot: u32, unit: Unit, extractor: Unit) {
+    let at = extractor.cell();
+    let out = distance(unit.cell(), at);
+    let going = unit.going_to();
+    // By the extractor a unit may be on its way for good, to a cell that something stands on.
+    if unit.free() || (going.is_some() && out <= BY) {
+        let threat = |k: &sight::Known| k.def.mobile() && k.def.armed() && !k.def.flies() && !k.def.is_commander() && !k.unfinished && k.fresh() && distance(k.cell, at) <= DEFEND_NEAR;
+        if let Some(enemy) = sight::enemy(slot).filter(threat).min_by_key(|k| distance(k.cell, at)) {
+            strike(unit, enemy.unit);
+        } else if out > BY {
+            game::order_move(unit, world_pos(at));
+        }
+    } else if going.is_some_and(|to| distance(to, at) > 2 * BY) {
+        game::order_move(unit, world_pos(at));
+    }
+}
+
 /// One pass of the army for a player.
 pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     let me = Player::of_slot(slot);
@@ -683,7 +741,9 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     let ready = if memory.regroup { waiting } else { all };
     // While the player changes to the second tier a smaller wave leaves sooner, so that the enemy is not left alone.
     let patience = if crate::plan::changing() { PATIENCE / 2 } else { PATIENCE };
-    if !memory.attacking && !ended && !losing && (ready >= WAVE_SIZE || (ready >= WAVE_LEAST && now.wrapping_sub(memory.since) >= patience)) {
+    let size = WAVE_SIZE + growth(now, WAVE_GROWS, WAVE_GROWN);
+    let smallest = WAVE_LEAST + growth(now, 2 * WAVE_GROWS, WAVE_GROWN / 2);
+    if !memory.attacking && !ended && !losing && (ready >= size || (ready >= smallest && now.wrapping_sub(memory.since) >= patience)) {
         memory.attacking = true;
         memory.regroup = false;
         memory.fought = me.fought();
@@ -787,6 +847,8 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     game::mark(4, all as i32);
     game::mark(5, wave as i32);
     game::mark(6, memory.attacking as i32 + 10 * world.split as i32);
+    // Units that wait for the next wave stand by the bare extractors far from the base.
+    let sentries = sentries(me, world.home, || army().filter(|u| !memory.in_wave(*u)));
     for unit in army() {
         let goes = goes(unit.def());
         // A wave called home goes to the rally point, but for its units that are already near the base.
@@ -804,6 +866,15 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
         // A unit with an order it was given is left to it: an order is given once, but for a wave that turns.
         if turns && goes && memory.in_wave(unit) {
             send(unit);
+            continue;
+        }
+        // A sentry goes to its extractor, and with an enemy at the base it goes for that like the rest.
+        if let Some(&(_, extractor)) = sentries.iter().flatten().find(|s| s.0 == unit && !memory.in_wave(unit)) {
+            match world.intruder {
+                None => stand_by(slot, unit, extractor),
+                Some(intruder) if unit.free() => strike(unit, intruder),
+                Some(_) => {}
+            }
             continue;
         }
         if !unit.free() {

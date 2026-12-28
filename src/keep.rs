@@ -176,7 +176,10 @@ const THREATS_AT: usize = room(FOES_AT + crate::fight::FOES * size_of::<crate::f
 const GIVEN_AT: usize = room(THREATS_AT + crate::raid::THREATS * size_of::<crate::raid::Threat>());
 const SEEN_AT_AT: usize = room(GIVEN_AT + crate::game::ORDERS * size_of::<crate::game::Given>());
 const SQUARES: usize = 10 * crate::sight::GRID * crate::sight::GRID;
-const SIZE: usize = SEEN_AT_AT + 2 * SQUARES;
+const STOOD_AT: usize = room(SEEN_AT_AT + 2 * SQUARES);
+const LOST_AT: usize = STOOD_AT + 10 * crate::plan::ground::STOOD * size_of::<crate::plan::ground::Stood>();
+const FALLEN_AT: usize = LOST_AT + 10 * crate::plan::ground::LOST * size_of::<crate::plan::ground::Lost>();
+const SIZE: usize = FALLEN_AT + 10 * crate::plan::ground::FALLEN * size_of::<crate::plan::ground::Fallen>();
 /// The bytes `mod.json` asks for (`store`): enough for every build.
 const STORE: usize = 196608;
 const _: () = assert!(SIZE <= STORE);
@@ -188,6 +191,10 @@ pub const CONTACTS: Table<crate::sight::Contact> = Table::new(CONTACTS_AT, crate
 pub const KINDS: Table<u16> = Table::new(KINDS_AT, crate::roulette::KINDS);
 /// When each player's units last saw each square of the map, in seconds and one more (`sight.rs`).
 pub const SEEN_AT: Table<u16> = Table::new(SEEN_AT_AT, SQUARES);
+/// The buildings that stood at the last pass, and the places where extractors and gun towers were lost (`ground.rs`).
+pub const STOOD: Table<crate::plan::ground::Stood> = Table::new(STOOD_AT, 10 * crate::plan::ground::STOOD);
+pub const LOST: Table<crate::plan::ground::Lost> = Table::new(LOST_AT, 10 * crate::plan::ground::LOST);
+pub const FALLEN: Table<crate::plan::ground::Fallen> = Table::new(FALLEN_AT, 10 * crate::plan::ground::FALLEN);
 
 // Tables of the pass in hand. They keep nothing: they are here because the window (`WINDOW`) has no room for them.
 pub const EYES: Table<crate::sight::Eye> = Table::new(EYES_AT, crate::sight::EYES);

@@ -543,6 +543,24 @@ What follows from the numbers:
   Jethro less often. Nothing in the game keeps other weapons from firing at an aircraft; they seldom hit one in
   flight.
 
+### Since 2.1: flaws seen in people's matches (2.2)
+
+Four computer players' flaws in the log of a person's match, and one wish, put right. Each is behind a knob.
+
+- **Shut in** (`src/plan.rs`). A constructor too wide for the way out of the factory that made it stood in the yard, and was
+  sent to the same deposit every second for twenty minutes. A unit that stands in a yard for 30 seconds while its factory
+  waits for it (`SHUT_AFTER`, 900 ticks) has the factory taken apart by the nearest constructor, and no factory is built
+  there again. A builder sent to one place three times in ten seconds is given other work (`AGAIN_MOST`).
+- **Lost ground** (`src/ground.rs`). A deposit where a second extractor is lost rests for 90 seconds, twice and four times
+  as long after the next ones (`LOST_REST`). Lost means gone with an armed enemy within 24 cells.
+- **Waves that grow** (`src/army.rs`). Waves of three went out for 45 minutes. A wave is one unit larger for every four
+  minutes of the match, to eight more (`WAVE_GROWS`, `WAVE_GROWN`), and the smallest wave half that.
+- **Sentries** (`src/army.rs`). Up to two units that wait for the next wave stand by extractors farther than 40 cells from
+  the base that no gun tower covers, the farthest first (`SENTRIES`). They stay part of the army and leave with it. A
+  guard of this kind costs no metal, where a tower at each deposit does.
+- **Dragon's teeth** (`src/ground.rs`). A gun tower that stands where one was lost, or within 16 cells of there, gets a row
+  of up to five teeth on the side the enemy came from, built by a constructor within 48 cells (`TEETH`, `TEETH_WALK`).
+
 ## Measured
 
 Against `ai`, ARM against ARM, 30000 ticks (about 17 minutes) a match, by `arena.sh`:

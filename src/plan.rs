@@ -21,6 +21,10 @@ mod tier;
 #[path = "sea.rs"]
 pub mod sea;
 
+/// What was lost and where: resting deposits, and dragon's teeth at a tower rebuilt. A part of the plan.
+#[path = "ground.rs"]
+pub mod ground;
+
 /// What a builder may be asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Want {
@@ -125,6 +129,9 @@ pub struct Memory {
     walkers: [Walker; WALKERS],
     bars: [Bar; BARS],
     next_bar: usize,
+    /// The unit shut in by its factory, by its place in the unit table (0: none), and since when (`shut_in`).
+    shut: u32,
+    shut_since: u32,
     /// Whether the last search for an extractor's site found none, and whether the start has no deposit (`barren`),
     /// as the pass in hand found it.
     dry: bool,
@@ -152,6 +159,8 @@ pub const NO_MEMORY: Memory = Memory {
     walkers: [NO_WALKER; WALKERS],
     bars: [NO_BAR; BARS],
     next_bar: 0,
+    shut: 0,
+    shut_since: 0,
     dry: false,
     barren: false,
     tier: tier::NO_MEMORY,
@@ -226,6 +235,19 @@ impl Memory {
         if let Some(walker) = self.walkers.iter_mut().find(|w| w.number == builder.number() as u16) {
             (walker.since, walker.near, walker.nearer_at) = (now, FAR_OFF, now);
         }
+    }
+
+    /// Whether the same builder was sent to build at a place so many times in so short a while that it will not do there:
+    /// it is given other work. (A constructor shut in by its own factory was sent to one deposit every second for twenty
+    /// minutes.)
+    fn given_again(&self, centre: Cell, builder: Unit, now: u32) -> bool {
+        let same = |s: &&Site| s.builder == builder.number() && distance(s.centre, centre) <= 1 && s.tick != 0 && now.wrapping_sub(s.tick) <= AGAIN_TICKS;
+        AGAIN_MOST > 0 && self.sites.iter().filter(same).count() >= AGAIN_MOST
+    }
+
+    /// Whether a factory shut in what it made at a place, or beside it (`shut_in`): no factory is built there again.
+    fn shut_at(&self, at: Cell) -> bool {
+        self.bars.iter().any(|b| b.kind == SHUT_IN && distance(b.at, at) <= SHUT_NEAR)
     }
 
     /// Whether a builder of a type could not get to a place, or to one beside it.
@@ -755,6 +777,8 @@ fn extractor_site_within(def: Def, builder: Unit, reach: i32, open: bool, memory
     let size = game::map_size();
     // The nearest cells with metal, thinned so that one patch does not fill the list.
     let mut near: [(i32, Cell); CANDIDATES] = [(i32::MAX, Cell { x: 0, y: 0 }); CANDIDATES];
+    // A deposit where extractors were lost again and again rests.
+    let resting = ground::resting(builder.owner(), now);
     let mut count = 0;
     let (y0, y1) = ((from.y - reach).max(0), (from.y + reach).min(size.y - 1));
     let (x0, x1) = ((from.x - reach).max(0), (from.x + reach).min(size.x - 1));
@@ -786,7 +810,7 @@ fn extractor_site_within(def: Def, builder: Unit, reach: i32, open: bool, memory
             if near[..count].iter().any(|(_, c)| (c.x - at.x).abs() < 2 && (c.y - at.y).abs() < 2) || memory.is_some_and(|m| m.near_kept(at, now)) || taken(at) {
                 continue;
             }
-            if memory.is_some_and(|m| m.barred(Cell { x, y }, builder.kind())) {
+            if memory.is_some_and(|m| m.barred(Cell { x, y }, builder.kind()) || m.given_again(Cell { x, y }, builder, now)) || ground::rests(&resting, Cell { x, y }) {
                 continue;
             }
             // A deposit over the water is not the builder's to reach. (Sea: one under it may be.)
@@ -860,6 +884,61 @@ const SITE_TESTS: u32 = knob!("SITE_TESTS", 96) as u32;
 /// metal with one factory to the end (Great Divide, the second start). At 3 a base by an edge is laid out otherwise
 /// from its first buildings on.
 const SITE_ON_MAP: u32 = knob!("SITE_ON_MAP", 2) as u32;
+
+/// Orders to build at one place that come to nothing: this many of one builder within so many ticks, and it is not sent there
+/// again (0: however many).
+const AGAIN_MOST: usize = knob!("AGAIN_MOST", 3) as usize;
+const AGAIN_TICKS: u32 = 300;
+/// A unit that stands in the yard of the factory that made it, while the factory waits for the yard, is shut in after so many
+/// ticks (0: nothing is done about it).
+const SHUT_AFTER: u32 = knob!("SHUT_AFTER", 900) as u32;
+/// No factory is built this near one that shut a unit in, in cells.
+const SHUT_NEAR: i32 = 6;
+/// The type of a `Bar` for that: no builder's.
+const SHUT_IN: u32 = u32::MAX;
+/// The state of a factory's order to build while it waits for a clear yard (`BuildingBuild`).
+const MAKE_WAITS: u32 = 2;
+
+/// Looks for a factory whose yard what it made does not leave, and has the factory taken apart. A constructor
+/// that is too wide for the way out of a factory kept the factory and itself idle for the rest of the match.
+fn shut_in(player: Player, memory: &mut Memory, now: u32) {
+    if SHUT_AFTER == 0 {
+        return;
+    }
+    let waits = |f: &Unit| !f.def().mobile() && !f.unfinished() && f.order().is_some_and(|o| o.kind() == game::ORDER_FACTORY && o.state() == MAKE_WAITS);
+    let inside = |f: Unit| {
+        let foot = f.def().footprint();
+        move |u: &Unit| u.def().mobile() && !u.def().flies() && !u.unfinished() && 2 * (u.cell().x - f.cell().x).abs() <= foot.x && 2 * (u.cell().y - f.cell().y).abs() <= foot.y
+    };
+    let found = player.units().filter(waits).find_map(|f| player.units().find(inside(f)).map(|u| (f, u)));
+    let number = found.map_or(0, |(_, unit)| unit.number());
+    if memory.shut != number {
+        (memory.shut, memory.shut_since) = (number, now);
+    }
+    let Some((factory, unit)) = found else { return };
+    // Told every ten seconds, since the order may not last.
+    let waited = now.wrapping_sub(memory.shut_since);
+    if waited < SHUT_AFTER || (waited / 30) % 10 != 0 {
+        return;
+    }
+    if !memory.shut_at(factory.cell()) {
+        memory.bars[memory.next_bar] = Bar { at: factory.cell(), kind: SHUT_IN };
+        memory.next_bar = (memory.next_bar + 1) % BARS;
+    }
+    // Another builder takes the factory apart: one that was sent to take the unit in the yard apart did not get at it in a
+    // minute, and the unit itself held an order to reclaim the factory for seven minutes and did nothing. It does so itself
+    // only with no other builder.
+    let others = || player.units().filter(move |u| *u != unit && !u.unfinished() && is_constructor(u.def()) && !sea::afloat(u.def()));
+    // One that is at it is left to it.
+    if others().any(|u| u.order().is_some_and(|o| o.kind() == game::ORDER_RECLAIM && o.target() == Some(factory))) {
+        return;
+    }
+    // A constructor, and the commander only with none.
+    match others().min_by_key(|u| (u.def().is_commander(), distance(u.cell(), unit.cell()))) {
+        Some(builder) => game::order_reclaim(builder, factory),
+        None => game::order_reclaim(unit, factory),
+    };
+}
 
 /// The clear cells kept between two buildings: room for units to pass.
 const GAP: i32 = 3;
@@ -975,7 +1054,8 @@ fn base_site_on(def: Def, around: Cell, builder: Unit, player: Player, memory: &
                 if on_map && (at.x < 1 || at.y < 1 || at.x + foot.x >= map.x || at.y + foot.y >= map.y) {
                     continue;
                 }
-                if crowded(at, def, player, memory, now) || memory.barred(Cell { x: at.x + foot.x / 2, y: at.y + foot.y / 2 }, builder.kind()) {
+                let middle = Cell { x: at.x + foot.x / 2, y: at.y + foot.y / 2 };
+                if crowded(at, def, player, memory, now) || memory.barred(middle, builder.kind()) || (def.is_builder() && memory.shut_at(middle)) {
                     continue;
                 }
                 if tests == SITE_TESTS {
@@ -1378,6 +1458,8 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     game::mark(2, (c.makers.count as u32 + 100 * c.towers) as i32);
     game::mark(3, (c.extractors + 100 * c.energy + 10000 * c.factories) as i32);
     run_makers(player, &c, memory, now);
+    ground::look(slot, now);
+    shut_in(player, memory, now);
     let recalled = c.commander.filter(|&commander| recall_commander(commander, memory, world, now));
     if audit::ON {
         let counts = [c.extractors, c.energy, c.factories, c.unfinished.count as u32, c.idle_builders.count as u32, c.makers.count as u32, c.towers];
@@ -1401,6 +1483,8 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             let tower = tower || sea::tower(builder).is_some_and(|(kind, around)| build_around(builder, kind, around, player, memory, now));
             // Second tier: the advanced factory comes before the wants once the first tier is running.
             let tower = tower || tier::factory(builder, player, memory, &c, world, now);
+            // Dragon's teeth at a gun tower that was built again.
+            let tower = tower || ground::teeth(builder, player, memory, world, now);
             let mut busy = tower || wants(player, &c, memory, now).into_iter().flatten().any(|want| build(builder, want, false, player, memory, world, now));
             if !busy {
                 // Nothing to build: the nearest building that is not finished is helped along. (Second tier: but not
