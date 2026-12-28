@@ -46,12 +46,12 @@ const ODDS: f32 = crate::knob::knob!("ODDS", 1.5);
 const STRIKE_METAL: f32 = crate::knob::knob!("STRIKE_METAL", 0.0);
 /// A player whose chance of winning (`World::chance`) is below `LOSING` calls its wave home (but a strike gaining on
 /// the commander, and units near the base) and sends none (`RETREAT_ON`); one whose chance is at least `AHEAD` goes
-/// for the commander with a wave of `STRIKE_AHEAD` (`AHEAD_ON`). The chance is worked out either way, for the plan.
+/// for the commander with a smaller wave, of `Level::strike_ahead` (`AHEAD_ON`). The chance is worked out either way,
+/// for the plan.
 const RETREAT_ON: bool = crate::knob::knob!("RETREAT_ON", 0) != 0.0;
 const LOSING: f32 = crate::knob::knob!("LOSING", 0.3);
-const AHEAD_ON: bool = crate::knob::knob!("AHEAD_ON", 0) != 0.0;
+const AHEAD_ON: bool = crate::knob::knob!("AHEAD_ON", 1) != 0.0;
 const AHEAD: f32 = crate::knob::knob!("AHEAD", 0.6);
-const STRIKE_AHEAD: u32 = crate::knob::knob!("STRIKE_AHEAD", 6) as u32;
 /// The weights of the chance of winning: of the difference in the logarithms of the armed metal, and of all metal.
 const ARMED_WEIGHT: f32 = 1.5;
 const TOTAL_WEIGHT: f32 = 0.5;
@@ -709,7 +709,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     // A wave many times as strong as the commander's guard does not wait out the rest after a strike given up.
     let strength_all: f32 = army().filter(|u| memory.in_wave(*u) && goes(u.def())).map(power).sum();
     let rested = rested || (OVERWHELM > 0.0 && strength_all >= OVERWHELM * world.guard_commander.max(1.0));
-    let least = if AHEAD_ON && world.chance >= AHEAD { STRIKE_AHEAD } else { level().strike };
+    let least = if AHEAD_ON && world.chance >= AHEAD { level().strike_ahead } else { level().strike };
     let begins = memory.attacking
         && !memory.striking
         && rested

@@ -3,6 +3,7 @@
 
     python arena.py build NAME [KNOB=VALUE ...]   builds the mod with its knobs set, kept as a build called NAME
     python arena.py run NAME [--mod A] [--vs B] [--knobs K=V,K=V] [--level L] [--maps "A;B"] [--seeds 1-12] [--jobs N] [--ticks N] [--also FOLDER]
+    python arena.py batch FILE [--prefix P] [the options of run]   many builds in one queue: a line of FILE is `NAME KNOB=VALUE ...`
     python arena.py cmp NAME NAME      the two runs' totals, the matches that changed, and a sign test
     python arena.py show NAME [MAP SEED SEAT]   the totals, or one match minute by minute
     python arena.py list               every kept run's totals
@@ -25,6 +26,7 @@ import os
 import re
 import shutil
 import subprocess
+import threading
 import time
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -144,10 +146,83 @@ def kept_build(name):
     return path if os.path.isdir(path) else sys.exit(f"no build {name}")
 
 
+TIMES = os.path.join(RESULTS, "times.tsv")
+NOTING = threading.Lock()
+
+
+def times():
+    """The seconds a match took on each map, by the matches played so far: a mean that leans to the later ones."""
+    if not os.path.exists(TIMES):
+        return {}
+    with open(TIMES, encoding="utf-8") as f:
+        return {k: float(v) for k, v in (line.rstrip("\n").split("\t") for line in f)}
+
+
+def note_times(rows):
+    # the runs of a batch may end at the same moment
+    with NOTING:
+        kept = times()
+        for row in rows:
+            if row.get("took"):
+                kept[row["map"]] = 0.8 * kept.get(row["map"], row["took"]) + 0.2 * row["took"]
+        with open(TIMES + ".new", "w", encoding="utf-8", newline="\n") as f:
+            f.writelines(f"{k}\t{v:.1f}\n" for k, v in sorted(kept.items()))
+        os.replace(TIMES + ".new", TIMES)
+
+
 def run(a):
     if a.mod is None:
         a.mod = a.name
         build(a.name, [k for k in (a.knobs or "").split(",") if k])
+    matches, play, finish = prepare(a)
+    with ThreadPoolExecutor(a.jobs) as pool:
+        rows = list(pool.map(play, matches))
+    return finish(rows)
+
+
+def batch(a):
+    """Many builds in one go: each line of the file is `NAME KNOB=VALUE ...`. All their matches wait in one queue, so that
+    no processor is idle while the last long match of a build is played, and a build is made while others' matches run."""
+    with open(a.file, encoding="utf-8") as f:
+        lines = [line.split() for line in f if line.strip() and not line.startswith("#")]
+    done = []
+    with ThreadPoolExecutor(a.jobs) as pool, ThreadPoolExecutor(max(1, len(lines))) as waiting:
+        for name, *knobs in lines:
+            if not os.path.isdir(os.path.join(BUILDS, name)):
+                build(name, knobs)
+            b = argparse.Namespace(**vars(a))
+            b.name, b.mod = a.prefix + name, name
+            matches, play, finish = prepare(b)
+            played = [pool.submit(play, m) for m in matches]
+
+            def tell(played=played, finish=finish, knobs=knobs, name=name):
+                rows = [f.result() for f in played]
+                finish(rows, quiet=True)
+                print(line_of(f"{name} {' '.join(knobs)}", rows), flush=True)
+
+            done.append(waiting.submit(tell))
+        for d in done:
+            d.result()
+
+
+def line_of(name, rows):
+    """A run in one line: the results, the share of the units left at the end with its error, and the time to the end."""
+    lead = [r["left"] / max(1, r["left"] + r["their_left"]) for r in rows if "left" in r]
+    n = max(1, len(lead))
+    m = sum(lead) / n
+    error = (sum((x - m) ** 2 for x in lead) / max(1, n - 1) / n) ** 0.5
+    count = {k: sum(1 for r in rows if r["result"] == k) for k in "WLTDF"}
+    ahead, behind = (sum(1 for r in rows if r["result"] == "T" and s * (r["left"] - r["their_left"]) > 0) for s in (1, -1))
+    lost, killed = sum(r.get("lost", 0) for r in rows), sum(r.get("their_lost", 0) for r in rows)
+    return (
+        f"{name:<44} won {count['W']} lost {count['L']} open {count['T']} (ahead {ahead}, behind {behind})"
+        + (f" FAILED {count['F']}" if count["F"] else "")
+        + f"  end {sum(r['end'] for r in rows) / max(1, len(rows)) / 1800:.1f} min  lead {m:.3f} +- {error:.3f}  kills a loss {killed / max(1, lost):.2f}"
+    )
+
+
+def prepare(a):
+    """What a run plays: its matches, the slowest maps first, the function that plays one, and the one that keeps the rows."""
     game = a.game or os.environ.get("TA_GAME")
     if not game:
         sys.exit("name the game's directory with --game or TA_GAME")
@@ -165,6 +240,8 @@ def run(a):
         for seed in seeds_of(a.seeds):
             for seat in (0, 1):
                 matches.append((map_name.strip(), seed, seat))
+    slow = times()
+    matches.sort(key=lambda m: -slow.get(m[0], 1e9))
 
     def play(match):
         map_name, seed, seat = match
@@ -200,22 +277,30 @@ def run(a):
         while os.path.isdir(os.environ.get("BENCH_LOCK") or ""):
             time.sleep(10)
         with open(stem + ".log", "w", encoding="utf-8") as log:
-            subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, CORE_NOPRES="1"), cwd=ROOT)
+            began = time.monotonic()
+            # CORE_NOTRACE: a runner that knows it leaves out the hash of every tick, which nothing here reads
+            subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, CORE_NOPRES="1", CORE_NOTRACE="1"), cwd=ROOT)
+            took = time.monotonic() - began
         shutil.rmtree(stem + ".out", ignore_errors=True)
         os.remove(stem + ".txt")
         row = read_match(stem + ".log", seat, a.ticks)
-        return dict(map=map_name, seed=seed, seat=seat, **(row or dict(result="F", end=a.ticks)))
+        return dict(map=map_name, seed=seed, seat=seat, took=took, **(row or dict(result="F", end=a.ticks)))
 
-    with ThreadPoolExecutor(a.jobs) as pool:
-        rows = list(pool.map(play, matches))
-    with open(os.path.join(out, "matches.tsv"), "w", encoding="utf-8", newline="\n") as f:
-        f.write("\t".join(FIELDS) + "\n")
-        for row in rows:
-            f.write("\t".join(str(row.get(k, "")) for k in FIELDS) + "\n")
-    with open(os.path.join(out, "about.txt"), "w", encoding="utf-8", newline="\n") as f:
-        f.write(f"mod {a.mod} {a.level}\nvs {f'{a.vs} {a.vs_level}' if a.vs else 'ai'}\nticks {a.ticks}\n")
-    print(totals(a.name, rows))
-    return rows
+    def finish(rows, quiet=False):
+        order = {m.strip(): i for i, m in enumerate(a.maps.split(";"))}
+        rows = sorted(rows, key=lambda r: (order[r["map"]], r["seed"], r["seat"]))
+        with open(os.path.join(out, "matches.tsv"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("\t".join(FIELDS) + "\n")
+            for row in rows:
+                f.write("\t".join(str(row.get(k, "")) for k in FIELDS) + "\n")
+        with open(os.path.join(out, "about.txt"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(f"mod {a.mod} {a.level}\nvs {f'{a.vs} {a.vs_level}' if a.vs else 'ai'}\nticks {a.ticks}\n")
+        note_times(rows)
+        if not quiet:
+            print(totals(a.name, rows))
+        return rows
+
+    return matches, play, finish
 
 
 def league(a):
@@ -375,14 +460,8 @@ def list_runs(_):
             print(totals(name, load(name)))
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    sub = p.add_subparsers(dest="cmd", required=True)
-    r = sub.add_parser("run")
-    r.add_argument("name")
-    r.add_argument("--mod", default=None)
+def run_options(r):
     r.add_argument("--vs")
-    r.add_argument("--knobs")
     r.add_argument("--level", default="Hard", choices=LEVELS)
     r.add_argument("--vs-level", default="Hard", choices=LEVELS)
     r.add_argument("--maps", default=MAPS)
@@ -398,7 +477,22 @@ def main():
     r.add_argument("--spar", help="hand the opponent of the mod second-tier aircraft (sparring/): its settings as name=value,name=value, or empty for the defaults")
     r.add_argument("--game")
     r.add_argument("--core")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run")
+    r.add_argument("name")
+    r.add_argument("--mod", default=None)
+    r.add_argument("--knobs")
     r.set_defaults(fn=run)
+    q = sub.add_parser("batch")
+    q.add_argument("file")
+    q.add_argument("--prefix", default="", help="put before the name of each run, to keep runs of the same builds apart")
+    q.set_defaults(fn=batch)
+    for r in (r, q):
+        run_options(r)
     b = sub.add_parser("build")
     b.add_argument("name")
     b.add_argument("knobs", nargs="*")
