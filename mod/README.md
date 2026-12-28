@@ -6,7 +6,8 @@ own. Campaign missions are left as they are.
 - It raids your extractors, builds bombers and ships, and answers aircraft with anti-air: units that stand by its commander,
   towers, and flak against heavy aircraft.
 - In long games it moves on to the second tier: moho mines in place of its extractors, and advanced units in its waves.
-- It gathers its army and attacks in waves: your buildings first, and your commander when the wave is strong enough.
+- It gathers its army and attacks in waves: your buildings first, and your commander when the wave is strong enough,
+  sooner if it is ahead. Raiders with nothing to attack join the army.
 - Its commander uses the D-gun on any armed enemy that comes within reach, but stays out of enemy bases and keeps clear of an
   enemy commander.
 - With Factory Roulette 0.10.2 or 0.11.0 in the match it plays by its rules: it rolls, buys slots, keeps or discards what it
