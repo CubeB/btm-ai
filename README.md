@@ -18,8 +18,8 @@ It is not written to a behavioural spec and reproduces nothing of the original g
 It needs a btm with the hook `ComputerTurn` and the manifest's key `computers`
 ([ozgb/btm#517](https://github.com/ozgb/btm/pull/517)); 0.5.2 and older refuse it. Version 1.6 is for btm 0.4.0 to 0.5.2: it plays for
 every computer player, at one level. `mod/` is the mod: a folder with
-`mod.json`, its page `README.md`, the built `ai_plus.wasm`, and two scripts for the chat: `talk.lua` picks what it says, alike on every
-computer, and `chat.lua` shows that and answers people. Everyone in a match needs the same build, as with any match mod.
+`mod.json`, its page `README.md`, the built `ai_plus.wasm`, and two scripts for the chat, `talk.lua` and `chat.lua`. Their
+lists of lines are empty, so it says nothing. Everyone in a match needs the same build, as with any match mod.
 In a scenario file a line gives a player to the first mod's computer `hard`, and a host's `--computers` does it for each `--ai`:
 
     player1.computer 1 hard

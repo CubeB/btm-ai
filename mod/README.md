@@ -32,15 +32,6 @@ Each computer player has its own:
 On Easy, Normal and Hard it knows of you only what its own units and radars have seen. It sends cheap fast scouts
 and scout planes to the map's start positions and round the map to find you and to see what you build.
 
-## The chat
-
-It wishes you luck, says at which level it plays, and says good game at the end. Write "AI, what level are you?" to everyone and it
-answers. It says one thing a minute at the most, and nothing twice in a match. It never sees what you write to your allies, to your
-enemies or to one player.
-
-This needs a btm in which mods can write in the chat ([ozgb/btm#520](https://github.com/ozgb/btm/pull/520)), which is newer than 0.5.3.
-In an older one it plays the same and keeps quiet.
-
 ## Match log
 
 The setting `match_log` is off by default. Turn it on in the mod's settings, when you set up the match, to help improve the
@@ -53,7 +44,7 @@ The mod sends nothing anywhere.
 
 ## Needs
 
-A btm in which a mod can bring computer players to choose from (its key `computers`), which is newer than 0.5.2. For btm 0.4.0 to
+A btm in which a mod can bring computer players to choose from (its key `computers`), which is btm 0.5.3 or later. For btm 0.4.0 to
 0.5.2 there is AI Plus 1.6, which plays for every computer player. In a multiplayer match everyone needs the mod; the lobby gets it
 for them.
 
