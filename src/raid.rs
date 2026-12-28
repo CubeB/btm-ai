@@ -62,6 +62,12 @@ const FIGHT: bool = knob!("RAID_FIGHT", 0) != 0.0;
 /// Whether the raid's numbers are put in the debug words 0 to 3 and 7, over the plan's (`trace`).
 const TRACE: bool = knob!("RAID_TRACE", 0) != 0.0;
 
+/// A party that is out and has had no target that is safe for this many ticks is broken up (0: never): its units go
+/// to the army, whose waves they join, and no party is made again for `REST` ticks. Against an enemy at home behind
+/// its commander the three raiders stood by for minutes, a good part of all the fighting units there were.
+const JOIN: u32 = knob!("RAID_JOIN", 900) as u32;
+const REST: u32 = knob!("RAID_REST", 1800) as u32;
+
 /// The most raiders a party holds.
 const MOST: usize = 8;
 
@@ -174,6 +180,9 @@ struct Party {
     left: u32,
     extractors: u32,
     others: u32,
+    /// Since when the party has had no safe target, and when it was last broken up for that (`JOIN`).
+    idle_since: Option<u32>,
+    rested_at: Option<u32>,
 }
 
 const NO_PARTY: Party = Party {
@@ -197,6 +206,8 @@ const NO_PARTY: Party = Party {
     left: 0,
     extractors: 0,
     others: 0,
+    idle_since: None,
+    rested_at: None,
 };
 
 /// The party of the player of the pass in hand.
@@ -595,7 +606,8 @@ pub fn pass(slot: u32, wave: &army::Memory, world: &World, now: u32) {
     // the water, as a wave is.
     let goes = |def: Def| if world.split { terrain::crosses(def) } else { !def.flies() };
     let based = |unit: &Unit| cells(unit.cell(), world.home) <= ENLIST;
-    while p.count() < size() {
+    let resting = p.rested_at.is_some_and(|t| now.wrapping_sub(t) < REST);
+    while !resting && p.count() < size() {
         let mut best: Option<(f32, Unit)> = None;
         // Air arm: but not from the bombers it keeps where the land is split (`air::keeps`).
         let kept = |unit: &Unit| world.split && crate::air::keeps(unit.def(), world);
@@ -613,6 +625,7 @@ pub fn pass(slot: u32, wave: &army::Memory, world: &World, now: u32) {
     }
     let count = p.count();
     if count == 0 {
+        p.idle_since = None;
         p.out = false;
         p.target = None;
     } else if count >= LEAST {
@@ -726,6 +739,17 @@ fn pass_on(p: &mut Party, slot: u32, world: &World, field: &Field, commander: Op
                 look = look_point(p, field, slot, lead, true);
                 looker = Some(lead);
             }
+        }
+    }
+    if JOIN > 0 {
+        let since = if p.target.is_some() { None } else { p.idle_since.or(Some(now)) };
+        p.idle_since = since;
+        if since.is_some_and(|t| now.wrapping_sub(t) >= JOIN) {
+            p.raiders = [None; MOST];
+            p.out = false;
+            p.idle_since = None;
+            p.rested_at = Some(now);
+            return;
         }
     }
     p.looks(slot, look, now);

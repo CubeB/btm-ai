@@ -1,8 +1,8 @@
 //! The air arm of a player, and its answer to an enemy's.
 //!
-//! **Bombers** (`Level::air`). On a map where the ground units reach the enemy, a player that has its first factory and some
-//! fighting units builds an aircraft plant as its second factory, and the plant makes bombers and nothing else. The
-//! bombers are no part of the wave: they are sent at what the enemy's economy stands on (its extractors, its energy
+//! **Bombers** (`Level::air`). On a map where the ground units reach the enemy, a player that has its first factory and
+//! an army on the ground (a few units, from the tenth minute on) builds an aircraft plant as its next factory, and the
+//! plant makes bombers and nothing else. The bombers are no part of the wave: they are sent at what the enemy's economy stands on (its extractors, its energy
 //! buildings, its constructors) wherever no anti-air weapon reaches, and at the enemy commander with the bombers the
 //! others have no need of. A commander's D-gun cannot hit them, and only weapons that follow their target hit them
 //! often: an anti-air tower of the first tier takes a third of a bomber's health a hit.
@@ -41,8 +41,12 @@ use crate::roulette::Offer;
 use crate::sight;
 
 /// The fighting units on the ground a player has had at once before its aircraft plant is wanted. A plant costs
-/// eight of them: with none first the economy stops for it, and after six the bombers come too late for the match.
-const AIR_AFTER: u32 = knob!("AIR_AFTER", 3) as u32;
+/// eight of them: after three of them, as it was, it came at the cost of the army that the first waves are made of.
+const AIR_AFTER: u32 = knob!("AIR_AFTER", 16) as u32;
+/// From this tick on (ten minutes) `AIR_BY_LEAST` of them are enough (0: never). Most players never have sixteen at
+/// once, and would never fly.
+const AIR_BY: u32 = knob!("AIR_BY", 18000) as u32;
+const AIR_BY_LEAST: u32 = knob!("AIR_BY_LEAST", 3) as u32;
 /// The bombers that are sent out together: with fewer, those at home wait for the next. A plant makes a bomber in two
 /// minutes, so that waiting for more than one costs most of the bombing of a match.
 const AIR_LEAST: u32 = knob!("AIR_LEAST", 1) as u32;
@@ -159,7 +163,8 @@ const LOOK_OUT: i32 = 54;
 /// What the air arm keeps for a player from pass to pass.
 #[derive(Clone, Copy)]
 pub struct Memory {
-    /// The player has had its first factory and the fighting units of `AIR_AFTER`: from then on it wants a plant.
+    /// The player has had its first factory and the fighting units of `AIR_AFTER`, or of `AIR_BY`: from then on it
+    /// wants a plant.
     ready: bool,
     /// The land has been found split (`AIR_SPLIT`): the bombers are the attack from then on.
     apart: bool,
@@ -369,7 +374,7 @@ pub fn look(slot: u32, memory: &mut Memory, world: &World) {
             }
         }
     }
-    memory.ready |= factories > 0 && fighters >= AIR_AFTER;
+    memory.ready |= factories > 0 && (fighters >= AIR_AFTER || AIR_BY > 0 && game::ticks() >= AIR_BY && fighters >= AIR_BY_LEAST);
     // Of the enemy's aircraft the player knows of (`sight::enemy`): with `Level::fog`, those it has seen in the last
     // minutes; and one for a plant it has seen that makes them, which is there to make them, or when the enemy is
     // expected to have one (`EXPECT`).

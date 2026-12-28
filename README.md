@@ -164,6 +164,7 @@ match. A change is judged over many matches, by `arena.py`:
     export BTM=PATH TA_GAME=DIR
     python arena.py run NAME                              # the source as it is, 64 matches against the game's own player
     python arena.py run NAME --knobs WAVE_SIZE=8 --vs REF     # built with the knob, against the kept build REF
+    python arena.py batch FILE --vs REF                   # many builds in one queue: a line of FILE is `NAME KNOB=V KNOB=V`
     python arena.py cmp NAME OTHER                        # two runs, match by match, with a sign test
     python arena.py show NAME [MAP SEED SEAT]             # a run's matches, or one match minute by minute
     python arena.py list
@@ -187,7 +188,7 @@ that counts them (`CORE_COSTS`), the most steps of a tick. A difference marked `
 **A knob** is a constant that can be set when the mod is built (`src/knob.rs`): `KNOB_WAVE_SIZE=8 sh build.sh`. A
 change goes behind one, off, and is turned on by default when it has won. With no knob set a build is the mod as it
 is, which a refactor is checked by: a build that plays as the one before gives exactly mirrored results against it,
-as many won as lost. The knobs that a level sets (`FOG`, `AIR`, `RAID`, `DGUN`, `TOWERS_MOST`, `STRIKE`) change the
+as many won as lost. The knobs that a level sets (`FOG`, `AIR`, `RAID`, `DGUN`, `TOWERS_MOST`, `STRIKE`, `STRIKE_AHEAD`) change the
 level `Hard`, and the other levels where those do not set them.
 
 **Looking inside.** A build with one of these knobs writes to the terminal (`Log`), and plays as one without:
@@ -267,7 +268,8 @@ either side and added units work.
   followed by later units in batches of three. A unit is ordered to
   attack the target itself, which takes it there and ends when the target is dead; a unit that cannot attack it goes
   along. A wave of eight or more goes for the enemy commander, if it is half as strong again as what guards it (strength as
-  below). Once begun, the strike keeps the commander as the wave's target while the commander's health keeps falling,
+  below); four are enough when the player's chance of winning is 0.6 or more (`AHEAD_ON`, `STRIKE_AHEAD`; on Easy it is
+  twelve either way). Once begun, the strike keeps the commander as the wave's target while the commander's health keeps falling,
   however the wave is worn down; after a minute with no new low it is given up for the buildings, and none is begun
   for three minutes. The wave is sent afresh as it turns either way. A wave worn down to two is over.
 - **Strength.** A unit is worth the square root of its health left times its firepower, and a force the sum of that over
@@ -305,8 +307,8 @@ either side and added units work.
   Once the enemy has an aircraft that can attack, the shipyard makes anti-air boats first, by the air arm's count
   (`AA`), and they stay by the commander.
 - **Aircraft** (`src/air.rs`; `AIR`, three bombers, and `AA`: see "The air arm"). With `AIR`, where the land is not split, a
-  player that has had three fighting units at once (`AIR_AFTER`) builds an aircraft plant as its second factory, and
-  the plant makes bombers and nothing else, to `AIR` of them and again as they are lost. A bomber is an aircraft whose
+  player that has had sixteen fighting units on the ground at once (`AIR_AFTER`), or three from the tenth minute on
+  (`AIR_BY`), builds an aircraft plant as its next factory, and the plant makes bombers and nothing else, to `AIR` of them and again as they are lost. A bomber is an aircraft whose
   first weapon is dropped from above. One is begun with the energy store a quarter full, and while the plant waits
   for that the builders build energy first. The bombers are no part of the wave. Each is sent, once there are
   `AIR_LEAST` (one), at an enemy extractor, energy building or constructor that no anti-air weapon reaches, by a
@@ -722,6 +724,41 @@ way: with commanders that could be killed by a wave of nine, a match was decided
 wave, and the plan as it stood was near the best for that. The D-gun ends that: a wave of nine no longer kills a
 commander, most matches go the whole time, and the measurements above have to be made again against it. Seeing only
 what it has seen costs nothing in either measurement.
+
+### Finishing sooner: later aircraft, raiders that join, a sooner strike
+
+From 2026-12-28. Three rules, each on by default:
+
+- The aircraft plant waits for sixteen fighting units on the ground, not three (`AIR_AFTER`); from the tenth minute on
+  three are enough (`AIR_BY`).
+- A raiding party with no safe target for 30 seconds joins the army, and none is made for a minute (`RAID_JOIN`,
+  `RAID_REST`).
+- A player that is ahead goes for the commander with a wave of four, not eight (`AHEAD_ON`, `STRIKE_AHEAD`).
+
+Sixteen land maps, both seats, all three rules together, `Hard` but where it says `Fair`. "Ahead" and "behind" are by the
+units left in the matches not ended.
+
+| Against | Matches | Won | Lost | Not ended: ahead, behind |
+| --- | --- | --- | --- | --- |
+| 1.5, 30 minutes, the seeds the build was chosen on | 96 | 9 | 0 | 50, 35 |
+| **1.5, 30 minutes, new seeds** | 96 | 4 | 0 | 47, 44 |
+| **1.5, both `Fair`, 30 minutes, new seeds** | 96 | 5 | 2 | 45, 44 |
+| 1.5, sea and split maps (four), 25 minutes | 32 | 4 | 4 | 16, 7 |
+| the game's own player, 20 minutes: this build | 96 | 85 | 0 | 10, 1 |
+| the game's own player, the same matches: 1.5 | 96 | 74 | 0 | 21, 1 |
+
+So the gain against 1.5 is small. It is the game's own player that is beaten sooner: after 12.4 minutes on average, not
+15.7 (a match not ended counts as 20).
+
+**How much is due to fewer aircraft.** With no aircraft at all (`AIR=0`) the raiders' rule alone was as good, and
+`AIR_AFTER=16` without `AIR_BY` came to nearly the same thing: it had bombers in 2 of 14 matches, as few players ever have
+sixteen fighting units at once. With `AIR_BY` they are in 90 of 96, first after 16 minutes on average, and it plays no
+worse than without for all that these matches can tell. Ten minutes was the best of 8, 10, 12 and 14 by a margin that
+means nothing.
+
+**What did not help**, against 1.5 or against the game's own player: a wave that goes home when it is outgunned at its
+front, and waits until it is stronger than what it met; a third builder; gathering before the attack; larger waves; a
+strike by five whether ahead or not.
 
 ### The air arm
 

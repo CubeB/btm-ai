@@ -18,8 +18,9 @@ pub struct Level {
     pub dgun: u32,
     /// The most gun towers of a base.
     pub towers: u32,
-    /// A wave of at least this many goes for the enemy commander.
+    /// A wave of at least this many goes for the enemy commander; and one of a player that is ahead (`army::AHEAD_ON`).
     pub strike: u32,
+    pub strike_ahead: u32,
 }
 
 /// Everything, knowing of the enemy only what its own units and radars have seen. A build with knobs set changes this
@@ -31,12 +32,13 @@ const HARD: Level = Level {
     dgun: knob!("DGUN", 3) as u32,
     towers: knob!("TOWERS_MOST", 4) as u32,
     strike: knob!("STRIKE", 8) as u32,
+    strike_ahead: knob!("STRIKE_AHEAD", 4) as u32,
 };
 
 /// The levels, in the order of the setting's `choices` in `mod.json`.
 const LEVELS: [Level; 5] = [
     // Easy: as normal, with no D-gun, no gun towers, and a strike on the commander only by a wave of twelve.
-    Level { air: 0, raid: 0, dgun: 0, towers: 0, strike: 12, ..HARD },
+    Level { air: 0, raid: 0, dgun: 0, towers: 0, strike: 12, strike_ahead: 12, ..HARD },
     // Normal: no bombers and no raiders; the commander fires its D-gun only when it is in danger.
     Level { air: 0, raid: 0, dgun: 1, ..HARD },
     // Fair: the same as Hard, kept so that a match set up with it still loads (btm refuses a setting's unknown choice).
