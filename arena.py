@@ -12,15 +12,17 @@
 `run` plays the mod against the game's own computer player, or with `--vs` against a second build (the mod in each seat
 in turn). `--mod` and `--vs` name a kept build; without `--mod` the source as it is, with the knobs of src/knob.rs that
 `--knobs` sets, is built and kept as the build NAME. The builds are copied into the run's directory first, so a build made
-while it runs changes nothing. `--level` and `--vs-level` are the mod's setting. `--also` is the folder of one more mod
+while it runs changes nothing. `--level` and `--vs-level` are the levels: the names of the mod's `computers`, or for a build from
+before 2.0 its setting. `--also` is the folder of one more mod
 that each match has, as Factory Roulette. A run is kept in results/NAME: the copies,
-each match's log, and matches.tsv. A mod plays for every computer player, so a build is two mod folders, one for each
-seat (the knob PLAYERS), and the referee (referee/) prints what each player has.
+each match's log, and matches.tsv. A mod from before 2.0 plays for every computer player, so a build is two mod folders, one for
+each seat (the knob PLAYERS), and the referee (referee/) prints what each player has.
 
-BTM is a checkout of ozgb/btm with the match runner built: `cd core && cargo build --release --locked --features mods --bin core`,
+BTM is a checkout of ozgb/btm that has the hook `ComputerTurn` (hooks 1.13), with the match runner built: `cd core && cargo build --release --locked --features mods --bin core`,
 or `--core` names the runner. The game's directory is `--game` or TA_GAME.
 """
 import argparse
+import json
 import math
 import os
 import re
@@ -120,6 +122,12 @@ def read_match(log, seat, cap):
 
 
 BUILDS = os.path.join(RESULTS, "builds")
+
+
+def has_computers(folder):
+    """Whether a build's mod is chosen for each player (its manifest's `computers`), or plays by its setting for them all."""
+    with open(os.path.join(folder, "mod.json"), encoding="utf-8") as f:
+        return "computers" in json.load(f)
 
 
 def build(name, knobs):
@@ -255,14 +263,22 @@ def prepare(a):
         if getattr(a, "sides", None):
             for slot, side in enumerate(a.sides.split(",")):
                 text = re.sub(rf"(?m)^player{slot}\.side .*", f"player{slot}.side {side}", text)
+        # The mods in their order: the build, the referee, and the build it plays against.
+        mine, theirs = os.path.join(mod, str(seat)), os.path.join(vs, str(1 - seat)) if vs else None
+        levels = {}
+        for place, folder, slot, level in ((1, mine, seat, a.level), (3, theirs, 1 - seat, a.vs_level)):
+            if folder and has_computers(folder):
+                text += f"player{slot}.computer {place} {level.lower()}\n"
+            elif folder:
+                levels[place] = ["--mod-setting", f"{place}:level={level}"]
         with open(stem + ".txt", "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
-        cmd = [core, "play", "--game", game, stem + ".txt", "--out", stem + ".out", "--mod-dir", os.path.join(mod, str(seat))]
-        cmd += ["--mod-setting", f"1:level={a.level}", "--mod-dir", os.path.join(ROOT, "referee"), "--mod-setting", f"2:every={a.report}"]
+        cmd = [core, "play", "--game", game, stem + ".txt", "--out", stem + ".out", "--mod-dir", mine, *levels.get(1, [])]
+        cmd += ["--mod-dir", os.path.join(ROOT, "referee"), "--mod-setting", f"2:every={a.report}"]
         if getattr(a, "units", False):
             cmd += ["--mod-setting", "2:units=1"]
-        if vs:
-            cmd += ["--mod-dir", os.path.join(vs, str(1 - seat)), "--mod-setting", f"3:level={a.vs_level}"]
+        if theirs:
+            cmd += ["--mod-dir", theirs, *levels.get(3, [])]
         for folder in a.also or []:
             cmd += ["--mod-dir", os.path.abspath(folder)]
         if getattr(a, "spar", None) is not None:

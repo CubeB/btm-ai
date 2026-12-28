@@ -1,4 +1,4 @@
-//! The level of difficulty: the mod's setting `level`, the same for all the players it plays for.
+//! The level of difficulty: each is one of the mod's `computers`, so every player it plays for has its own.
 //!
 //! A level is easier by what the player does, never by what it is given.
 
@@ -35,30 +35,31 @@ const HARD: Level = Level {
     strike_ahead: knob!("STRIKE_AHEAD", 4) as u32,
 };
 
-/// The levels, in the order of the setting's `choices` in `mod.json`.
-const LEVELS: [Level; 5] = [
+/// The levels, in the order of the `computers` in `mod.json`.
+const LEVELS: [Level; 4] = [
     // Easy: as normal, with no D-gun, no gun towers, and a strike on the commander only by a wave of twelve.
     Level { air: 0, raid: 0, dgun: 0, towers: 0, strike: 12, strike_ahead: 12, ..HARD },
     // Normal: no bombers and no raiders; the commander fires its D-gun only when it is in danger.
     Level { air: 0, raid: 0, dgun: 1, ..HARD },
-    // Fair: the same as Hard, kept so that a match set up with it still loads (btm refuses a setting's unknown choice).
-    HARD,
     HARD,
     // All-seeing: as Hard, but reading where every enemy unit is, as the game's own computer player does.
     Level { fog: false, ..HARD },
 ];
 
+/// The names of the levels, for the match log.
+pub const NAMES: [&str; 4] = ["Easy", "Normal", "Hard", "All-seeing"];
+
 static mut CHOSEN: Level = HARD;
 
-/// The level of the match, once `begin` has read it.
+/// The level of the player whose pass it is.
 pub fn level() -> Level {
     // SAFETY: the module runs on one thread; only `begin` writes.
     unsafe { *(&raw const CHOSEN) }
 }
 
-/// Reads the match's level, at the start of a call.
-pub fn begin() {
-    let chosen = LEVELS.get(crate::keep::setting(0) as usize).copied().unwrap_or(HARD);
+/// Takes the level of a player, at the start of its pass: the place in the list of the one that plays it.
+pub fn begin(computer: u32) {
+    let chosen = LEVELS.get(computer as usize).copied().unwrap_or(HARD);
     // SAFETY: as `level`.
     unsafe { CHOSEN = chosen }
 }

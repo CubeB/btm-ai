@@ -55,7 +55,10 @@ def read(match):
 
 def who(players, slot):
     info = players[slot]["slot"]
-    return f"slot {slot} ({info[0][1].get('kind', '?') if info else '?'})"
+    if not info:
+        return f"slot {slot} (?)"
+    kind, level = info[0][1].get("kind", "?"), info[0][1].get("level")
+    return f"slot {slot} ({kind}, {level})" if level else f"slot {slot} ({kind})"
 
 
 def timeline(match):
@@ -148,7 +151,7 @@ def main():
         for match in matches(path):
             count += 1
             head, players = read(match)
-            print(f"== match {count} of {path}: {head.get('map', '?')}, level {head.get('level', '?')}, mod {head.get('mod', '?')}")
+            print(f"== match {count} of {path}: {head.get('map', '?')}, mod {head.get('mod', '?')}")
             for slot in sorted(players):
                 end = players[slot]["end"]
                 result = end[-1][1].get("result") if end else "lost" if players[slot]["defeated"] else "no end in the log"

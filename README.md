@@ -1,7 +1,7 @@
 # AI Plus
 
-A stronger computer player for [btm](https://github.com/ozgb/btm), as a mod. It plays for every computer player of a
-skirmish or multiplayer match in place of the game's own. A campaign mission is left as it is.
+A stronger computer player for [btm](https://github.com/ozgb/btm), as a mod, at four levels. The match gives it the computer players
+that it is to play, each at a level of its own; the others are the game's own or another mod's.
 
 In short: it opens with an extractor, an energy building and a vehicle plant; makes the factory's best fighting unit only
 (Flashes); sends three of them to raid the enemy's extractors and keeps them clear of its commander and towers; builds an
@@ -15,24 +15,28 @@ It is not written to a behavioural spec and reproduces nothing of the original g
 
 ## Playing with it
 
-It needs btm 0.4.0 or later, which has the hook `AllowComputerPlay`; 0.3.1 refuses it. `mod/` is the mod: a folder with
+It needs a btm with the hook `ComputerTurn` and the manifest's key `computers`
+([ozgb/btm#517](https://github.com/ozgb/btm/pull/517)); 0.5.2 and older refuse it. Version 1.6 is for btm 0.4.0 to 0.5.2: it plays for
+every computer player, at one level. `mod/` is the mod: a folder with
 `mod.json`, its page `README.md`, and the built `ai_plus.wasm`. Everyone in a match needs the same build, as with any match mod.
-In btm-lobby the host adds it to the room, and everyone gets it. From the folder:
+In a scenario file a line gives a player to the first mod's computer `hard`, and a host's `--computers` does it for each `--ai`:
 
-    btm-playtest --game DIR --mod-dir mod
-    btm-playtest --game DIR --mod-dir mod --mod-setting 1:level=Normal
+    player1.computer 1 hard
+    btm-playtest --game DIR --mod-dir mod --scenario FILE
+
+A computer player that is given to nobody is the game's own.
 
 **Factory Roulette.** With [Factory Roulette](https://github.com/HectorBailey/btm-factory-roulette) in the match too, the mod
 plays by its rules: it builds from its factories' slots only, pays for its rolls, and puts away or discards what it rolls (see
 "Factory Roulette" below). The two can be loaded in either order.
 
-**Levels.** The mod has one setting, `level`. A level is easier by what the player does, never by what it is given:
+**Levels.** Each is one of the mod's `computers`: `easy`, `normal`, `hard` and `all-seeing`. A level is easier by what the player does,
+never by what it is given. (1.6 also had `Fair`, the same as `Hard`.)
 
 | Level | What it does |
 | --- | --- |
-| `All-seeing` | as hard, but it reads where every enemy unit is (what `Hard` was before) |
-| `Hard` | everything; the one it has when none is chosen |
-| `Fair` | the same as `Hard` (kept so that a match set up with it loads) |
+| `All-seeing` | as hard, but it reads where every enemy unit is |
+| `Hard` | everything |
 | `Normal` | no bombers and no raiders, and the D-gun only when the commander is in danger |
 | `Easy` | as normal, with no D-gun, no gun towers, and a strike on the commander only by a wave of twelve |
 
@@ -74,12 +78,9 @@ the mod reads; `python layout.py PATH` writes it anew from a btm checkout, after
 
 ## How it works as a mod
 
-The module answers two of btm's hooks (`specs/hooks.md` there):
-
-| Hook | What the mod does |
-| --- | --- |
-| `AllowComputerPlay` | says no for each player it plays for: `ai` then gives that player's units no orders, builds nothing for it, and does not stop its commander when it is hit |
-| `GameFrame` | every third tick, the turn of one player: each is looked at once in 30 ticks, a second of the game, and no two in the same tick |
+The module answers one of btm's hooks (`specs/hooks.md` there): `ComputerTurn`, which btm raises in every tick for each player that the
+match gave to one of the mod's `computers`, with the place of that one in the list. Each player is looked at once in 30 ticks, a second
+of the game, and no two in the same tick. The game's own computer player does nothing for such a player.
 
 It reads the game's records from the shared memory, and asks for changes with `hooks.Send`: `ORDERS_ADD`,
 `ORDERS_QUEUE_BUILD` and `UNITS_SET_STATE_BITS`, the ones that `ai`'s own orders become.
@@ -224,7 +225,7 @@ changed no match, and was left out.
 What follows was written from 2026-12-18 to 2026-12-24, while the mod was a patch to btm's core. The rules it describes are the
 mod's, and the numbers were measured with that build. Three things in it are no more: the core patch with its flags (`--ai-mod`,
 `--report`, `--defs`), its window of 131072 bytes, and the energy account (`ENERGY_AUDIT`), which read the economy through a
-module that a mod cannot call. A level was a build with its knobs set, and is now the setting. Where it names `FOG`, that is the
+module that a mod cannot call. A level was a build with its knobs set, and is now one of the mod's `computers`. Where it names `FOG`, that is the
 level `Fair`. The patch and the energy account are in this repository's history, at 4016602.
 
 ## What it does

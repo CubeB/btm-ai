@@ -41,7 +41,6 @@ pub mod Game {
 }
 
 pub mod Mission {
-    pub const type_: u32 = 0;
     pub const missionName: u32 = 2580;
     pub const rules: u32 = 3508;
     pub const ruleCount: u32 = 3512;

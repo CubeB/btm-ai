@@ -1,7 +1,7 @@
 # AI Plus
 
-A stronger computer player. It plays for every computer player of a skirmish or multiplayer match, in place of the game's
-own. Campaign missions are left as they are.
+A stronger computer player, at four levels. Choose one for each computer player of a skirmish or multiplayer match, beside the
+game's own and those of other mods.
 
 - It raids your extractors, builds bombers and ships, and answers aircraft with anti-air: units that stand by its commander,
   towers, and flak against heavy aircraft.
@@ -15,19 +15,18 @@ own. Campaign missions are left as they are.
 
 It gets no extra metal, energy or units at any level. Even on Easy it is stronger than the game's own computer player.
 
-## Level
+## Levels
 
-The setting `level`:
+Each computer player has its own:
 
 | Level | What it does |
 | --- | --- |
 | All-seeing | as Hard, but it knows where every unit of yours is without having seen it |
-| Hard | everything (the default) |
-| Fair | the same as Hard |
+| Hard | everything |
 | Normal | no bombers and no raiders, and the D-gun only when its commander is in danger |
 | Easy | as Normal, with no D-gun and no gun towers, and it goes for your commander only with a large wave |
 
-On Easy, Normal, Fair and Hard it knows of you only what its own units and radars have seen. It sends cheap fast scouts
+On Easy, Normal and Hard it knows of you only what its own units and radars have seen. It sends cheap fast scouts
 and scout planes to the map's start positions and round the map to find you and to see what you build.
 
 ## Match log
@@ -42,6 +41,8 @@ The mod sends nothing anywhere.
 
 ## Needs
 
-btm 0.4.0 or later. In a multiplayer match everyone needs the mod; the lobby gets it for them.
+A btm in which a mod can bring computer players to choose from (its key `computers`), which is newer than 0.5.2. For btm 0.4.0 to
+0.5.2 there is AI Plus 1.6, which plays for every computer player. In a multiplayer match everyone needs the mod; the lobby gets it
+for them.
 
 Source: https://github.com/CubeB/btm-ai

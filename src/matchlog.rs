@@ -17,7 +17,7 @@ use crate::game::{self, layout as L, Cell, Def, Player, Unit};
 use crate::{army, keep};
 
 /// The place of the setting `match_log` in `mod.json`.
-const MATCH_LOG: u32 = 1;
+const MATCH_LOG: u32 = 0;
 /// The lines of a match's first moments are written for this many slots.
 const SLOTS: usize = 10;
 /// The seconds of an interval: what `eco`, `units` and `act` are written for.
@@ -359,7 +359,7 @@ fn fresh(now: u32) {
     if s.last == 0 || now < s.last || now > s.last + 90 {
         let wanted = keep::setting(MATCH_LOG) != 0 && (0..10).any(|p| is_person(Player::of_slot(p)));
         // The knob `LOG_ALL` writes it in any match, for `quick.py`.
-        s.on = (wanted || crate::knob::knob!("LOG_ALL", 0) != 0.0) && (0..10).any(crate::plays);
+        s.on = (wanted || crate::knob::knob!("LOG_ALL", 0) != 0.0) && (0..10).any(|p| keep::computer(p).is_some());
         s.begun = false;
         s.ended = 0;
         s.lines = 0;
@@ -370,10 +370,8 @@ fn fresh(now: u32) {
 
 fn first_lines() {
     let size = game::map_size();
-    let level = ["Easy", "Normal", "Fair", "Hard", "All-seeing"][(keep::setting(0) as usize).min(4)];
     let mut line = Line::new(None, "start");
-    line.word("mod", env!("CARGO_PKG_VERSION")).word("level", level).pair("size", size.x, "x", size.y);
-    line.int("fog", crate::level::fog() as i32).int("late", (game::ticks() > 90) as i32).write();
+    line.word("mod", env!("CARGO_PKG_VERSION")).pair("size", size.x, "x", size.y).int("late", (game::ticks() > 90) as i32).write();
     // The map's name, on a line of its own as it may have spaces: the mission's name, which a skirmish and a match
     // between people have their map's in (`specs/mission.md`); a player's record of it is empty in both.
     let mission = game::address(word(game::game() + L::Game::net));
@@ -388,7 +386,8 @@ fn first_lines() {
         }
         let slot = slot_of(p);
         slot.seen = true;
-        slot.ai = crate::plays(p as i32);
+        let computer = keep::computer(p);
+        slot.ai = computer.is_some();
         slot.made_at = game::ticks();
         let commander = player.units().find(|u| u.def().is_commander());
         if let Some(unit) = commander.or_else(|| player.units().next()) {
@@ -397,6 +396,9 @@ fn first_lines() {
         }
         let mut line = Line::new(Some(p), "slot");
         line.word("kind", if slot.ai { "ai" } else if is_person(player) { "person" } else { "computer" });
+        if let Some(level) = computer.and_then(|c| crate::level::NAMES.get(c as usize)) {
+            line.word("level", level);
+        }
         line.unit("com", commander.map(Unit::def));
         if let Some(c) = commander {
             slot.basic = basic_extraction(c.def());
@@ -428,7 +430,7 @@ struct Count {
 
 /// The `GameFrame` call of a phase `3p + 1`: the look at slot `p`.
 pub fn frame(phase: i32) {
-    if phase % 3 != 1 || game::is_campaign() {
+    if phase % 3 != 1 {
         return;
     }
     let now = game::ticks();
@@ -440,7 +442,7 @@ pub fn frame(phase: i32) {
     }
     if !s.begun {
         s.begun = true;
-        crate::level::begin();
+        game::begin();
         first_lines();
     }
     let p = (phase / 3) as u32;

@@ -128,8 +128,10 @@ static mut STORE: Store = NOTHING;
 
 pub const KEPT: usize = size_of::<Store>();
 
+/// Kept at every level: the players of a match may be of several, and the place of what is kept after it must not go by the
+/// level of the player whose pass it is.
 pub fn kept() -> crate::keep::Kept {
-    if fog() { crate::keep::Kept::of(&raw mut STORE) } else { crate::keep::Kept::NONE }
+    crate::keep::Kept::of(&raw mut STORE)
 }
 
 /// Forgets what a pass before this one left in the window.
@@ -326,10 +328,9 @@ fn contact(slot: u32, unit: Unit) -> Option<Contact> {
 pub fn forget_all() {
     // SAFETY: the module runs on one thread.
     unsafe { STORE = NOTHING };
-    if fog() {
-        SEEN_AT.fill(0);
-        CONTACTS_KEPT.fill(EMPTY);
-    }
+    // Whatever the level of the first player: another's may have `Level::fog`.
+    SEEN_AT.fill(0);
+    CONTACTS_KEPT.fill(EMPTY);
 }
 
 /// Whether radar shows a unit: not a stealth unit, and not one under water.

@@ -184,13 +184,18 @@ def main():
         text = re.sub(r"(?m)^(game_seed|crt_seed) .*", rf"\1 {seed}", text)
         text = re.sub(r"(?m)^ticks .*", f"ticks {a.ticks}", text)
         text = re.sub(r"(?m)^(player\d\.side) .*", rf"\1 {side}", text)
-        with open(stem + ".txt", "w", encoding="utf-8", newline="\n") as f:
-            f.write(text)
         # The mods in the order of their slots: the build of slot 0 first, so that the costs come in that order.
         folders = [os.path.join(new if slot == seat else base, str(slot)) for slot in (0, 1)]
-        cmd = [core, "play", "--game", game, stem + ".txt", "--out", stem + ".out"]
         levels = [a.level if slot == seat else a.base_level or a.level for slot in (0, 1)]
-        cmd += ["--mod-dir", folders[0], "--mod-setting", f"1:level={levels[0]}", "--mod-dir", folders[1], "--mod-setting", f"2:level={levels[1]}"]
+        cmd = [core, "play", "--game", game, stem + ".txt", "--out", stem + ".out"]
+        for slot in (0, 1):
+            cmd += ["--mod-dir", folders[slot]]
+            if arena.has_computers(folders[slot]):
+                text += f"player{slot}.computer {slot + 1} {levels[slot].lower()}\n"
+            else:
+                cmd += ["--mod-setting", f"{slot + 1}:level={levels[slot]}"]
+        with open(stem + ".txt", "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
         cmd += ["--mod-dir", os.path.join(ROOT, "referee"), "--mod-setting", f"3:every={EVERY}", "--mod-setting", "3:units=1", "--mod-dir", os.path.join(ROOT, "meter")]
         with open(stem + ".log", "w", encoding="utf-8") as log:
             subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, CORE_NOPRES="1", CORE_COSTS="1"), cwd=ROOT)

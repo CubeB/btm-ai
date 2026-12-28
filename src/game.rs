@@ -152,11 +152,7 @@ pub fn begin() {
         NUMBERS = [0; 16];
         (&raw mut GIVEN).write_bytes(0, 1);
     }
-}
-
-/// Whether the match is a mission of a campaign (game type 1, the first word of the record of the match that `Game.net` names).
-pub fn is_campaign() -> bool {
-    r32(address(r32(game() + L::Game::net)) + L::Mission::type_) == 1
+    find_hats();
 }
 
 /// The address of the `Game` record.
@@ -325,11 +321,6 @@ impl Player {
         r32(self.0 + L::Player::active) != 0
     }
 
-    /// Whether the computer plays the player (`Player.type`).
-    pub fn is_computer(self) -> bool {
-        r8(self.0 + L::Player::type_) == 2
-    }
-
     /// The units the player has killed and lost so far, together: a number that moves while it fights.
     pub fn fought(self) -> u32 {
         ru16(self.0 + L::Player::kills) + ru16(self.0 + L::Player::losses)
@@ -397,6 +388,24 @@ const ORDER_MOVE: u32 = 26;
 const ORDER_TRIED_AGAIN: u32 = 0x80_0000;
 const UNIT_KILL_PENDING: u32 = 1 << 14;
 
+/// The hats of the mod Darstedly Dan, by their types (0: that mod is not in the match). They are units that its scripts put on a
+/// commander and fly round it, so nothing here is to see one: not as an aircraft of the enemy's that wants anti-air, nor as a
+/// target.
+static mut HATS: [u32; 2] = [0; 2];
+
+/// Finds them, by their names.
+fn find_hats() {
+    let of = |side: &[u8]| (1..kinds()).find(|&kind| Def::of_kind(kind).named(side, b"DNHAT")).unwrap_or(0);
+    // SAFETY: the module runs on one thread; only `begin` calls this.
+    unsafe { HATS = [of(b"ARM"), of(b"COR")] }
+}
+
+fn is_hat(kind: u32) -> bool {
+    // SAFETY: as `find_hats`.
+    let hats = unsafe { *(&raw const HATS) };
+    kind == hats[0] || kind == hats[1]
+}
+
 impl Iterator for Units {
     type Item = Unit;
 
@@ -406,7 +415,8 @@ impl Iterator for Units {
             let u = Unit(self.next);
             self.next += L::Unit::SIZE;
             let flags = r32(u.0 + L::Unit::flags);
-            if ru16(u.0 + L::Unit::unitDefIndex) != 0 && flags & UNIT_ALIVE != 0 && flags & UNIT_KILL_PENDING == 0 {
+            let kind = ru16(u.0 + L::Unit::unitDefIndex);
+            if kind != 0 && flags & UNIT_ALIVE != 0 && flags & UNIT_KILL_PENDING == 0 && !is_hat(kind) {
                 return Some(u);
             }
         }

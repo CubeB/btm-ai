@@ -24,24 +24,40 @@ extern "C" {
 /// Where the mod's store is in this call. It is asked for anew in each.
 static mut AT: u32 = 0;
 
+/// The mod's place in the match's list of mods.
+fn own() -> u32 {
+    // SAFETY: the import takes no pointers.
+    unsafe { own_index() as u32 }
+}
+
 /// Finds the store, at the start of a call.
 pub fn open() {
     // SAFETY: the module runs on one thread; the imports take no pointers.
     unsafe { AT = store_of(own_index()) }
 }
 
-/// The value of one of the mod's settings, by its place in `mod.json` (btm's `specs/mods.md`, section 3.4): a word of the
-/// mod region, through the entry of 64 bytes the mod has in the region's table of mods.
+/// A section of the mod region, by its id in the region's directory (btm's `specs/mods.md`, section 3.4), and a word of the region.
+fn section(id: u32) -> Option<u32> {
+    (0..word(56)).map(|i| word(60) + 16 * i).find(|&at| word(at) == id).map(|at| word(at + 4))
+}
+
+fn word(at: u32) -> u32 {
+    // SAFETY: the region is there while a mod runs, and every offset asked for is one that it names.
+    unsafe { read_unaligned((core::ptr::read_volatile(&raw const crate::game::g_modRegion) + at) as *const u32) }
+}
+
+/// The value of one of the mod's settings, by its place in `mod.json`: through the entry of 64 bytes the mod has in the region's
+/// table of mods.
 pub fn setting(place: u32) -> u32 {
-    // SAFETY: the region is there while a mod runs, with the entry of each mod and a word for each of its settings.
-    unsafe {
-        let region = core::ptr::read_volatile(&raw const crate::game::g_modRegion);
-        let word = |at: u32| read_unaligned((region + at) as *const u32);
-        // The table's entry in the region's directory is the one whose id is 1.
-        let table = (0..word(56)).map(|i| word(60) + 16 * i).find(|&at| word(at) == 1).map_or(0, |at| word(at + 4));
-        let own = table + 64 * own_index() as u32;
-        if place < word(own + 36) { word(word(own + 32) + 4 * place) } else { u32::MAX }
-    }
+    let own = section(1).unwrap_or(0) + 64 * own();
+    if place < word(own + 36) { word(word(own + 32) + 4 * place) } else { u32::MAX }
+}
+
+/// Which of the mod's `computers` plays a player, by its place in the list; none when the match didn't give the player to this mod
+/// (btm's `specs/hooks.md`, section 3.6).
+pub fn computer(player: u32) -> Option<u32> {
+    let entry = section(20)? + 16 * player;
+    (word(entry) != 0 && word(entry + 4) == own()).then(|| word(entry + 8))
 }
 
 fn write(offset: u32, src: *const u8, size: usize) {
