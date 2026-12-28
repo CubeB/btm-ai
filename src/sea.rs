@@ -661,7 +661,7 @@ pub fn fits(builder: Unit, def: Def, want: Want) -> Option<bool> {
         Want::Energy => is_energy(def),
         Want::Factory => s.navy && is_yard(def),
         Want::Maker => def.makes_metal(),
-        Want::Tower | Want::Storage => false,
+        Want::Tower | Want::Storage | Want::Bunker => false,
     })
 }
 

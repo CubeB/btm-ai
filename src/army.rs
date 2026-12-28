@@ -672,6 +672,15 @@ fn stand_by(slot: u32, unit: Unit, extractor: Unit) {
     }
 }
 
+/// Whether a unit of no wave that is after an enemy away from the base is called back to the rally point.
+const CHASE_BACK: bool = crate::knob::knob!("CHASE_BACK", 1) != 0.0;
+
+/// Whether a unit's order is at an enemy unit that is away from the base.
+fn chases(slot: u32, unit: Unit, home: Cell) -> bool {
+    let aim = unit.order().and_then(|o| o.target()).filter(|u| u.owner() != slot);
+    aim.is_some_and(|u| distance(sight::cell(slot, u), home) > DEFEND)
+}
+
 /// One pass of the army for a player.
 pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     let me = Player::of_slot(slot);
@@ -875,6 +884,11 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
                 Some(intruder) if unit.free() => strike(unit, intruder),
                 Some(_) => {}
             }
+            continue;
+        }
+        // Who defends the base does not run after a raider across the map.
+        if CHASE_BACK && !memory.in_wave(unit) && distance(unit.cell(), world.home) > DEFEND && chases(slot, unit, world.home) {
+            game::order_move(unit, world_pos(rally));
             continue;
         }
         if !unit.free() {

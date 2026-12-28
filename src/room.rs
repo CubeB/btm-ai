@@ -15,7 +15,6 @@
 //! a commander with nothing to do goes home, and a lone raider does not call a healthy one there.
 
 use super::*;
-use crate::sight;
 
 /// The searches in a row that find no site before the land counts as full (0: it never does).
 const MISSES: u8 = knob!("ROOM_MISSES", 3) as u8;

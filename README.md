@@ -567,6 +567,63 @@ Country, 24.5 minutes: 74,235 metal made to 66,908 and 2,863 wasted to 14,617 on
 end; 21,042 metal to 17,856 on Town & Country, with armies of 3,325 to 3,228. For 13 minutes on Steel Jungle it was 6,504 to 6,008, and
 on Greenhaven, which has land and deposits enough, 20,329 to 20,230. One seed on each map.
 
+**Tanks that came one by one.** In the same match Dastardly Dan, which shares these rules, lost 39 units to heavy laser towers, mostly
+Flashes that drove up by themselves, while up to thirty stood at home. In the duels below three Flashes never take a heavy laser tower and five always do.
+
+- **Looking for the enemy** (`src/sight.rs`, `MARCH`). While no building of the enemy was known, each unit went to its start position as
+  soon as it had nothing to do. Now those at the rally point leave together, once there are enough for a wave.
+- **Raiders** (`src/raid.rs`, `RAID_TOGETHER`). One made after the party had left crossed the map alone, as did the last of a party. Now
+  they wait at the base until two can leave, a last one comes home, and only a unit of 70 metal or less looks for targets by itself.
+- **The base's defenders** (`src/army.rs`, `CHASE_BACK`) no longer follow a raider across the map.
+
+**Metal that stands about** (`src/scrap.rs`). On Town & Country both AIs made two metal a second for twenty minutes and had their first
+factory after four and a half. The map (540 by 540 cells, ten starts, printed by a script) says why:
+
+| Start | Deposits within 40 cells | Within 110 | Metal in houses, cars and lamps within 40 cells |
+| --- | --- | --- | --- |
+| 1 west, on the road | 0 (the nearest is 215 off) | 0 | 9,600 |
+| 2 east, on the road | 0 (49) | 4 | 17,800 |
+| 3 north, in the town | 0 (118) | 0 | 23,200 |
+| 4 south, in the town | 0 (120) | 0 | 8,300 |
+| 5 north-west, in the wood | 4 | 6 | 0 |
+| 6 south-east | 0 (60) | 5 | 11,200 |
+| 7 south-west, in the wood | 3 | 5 | 0 |
+| 8 north-east, in the town | 0 (92) | 3 | 36,200 |
+| 9 in the northern lake | 4, under water | 5 | 0 |
+| 10 in the southern lake | 4, under water | 8 | 4,500 |
+
+There are 26 deposits in all, 15 of them in the water, and 534,000 metal in 812 things that a builder can take apart, 515,000 of it in 215
+houses. That takes half a tick for each metal: some 60 a second, where a metal maker gives one. The AIs never did it, wrecks included.
+
+- A builder takes the thing that gives the most for its time while the metal store is less than half full, for no more than the store has
+  room for. Nothing by an armed enemy, and only what was seen or stands within 64 cells of home.
+- With 1,500 metal of it within 64 cells of home, the factory comes at once and not after four metal makers, there is energy for each
+  factory (100 a second), two more builders and two metal stores, as many a house holds more than a store does. Metal makers follow.
+- A builder with nothing to do clears the houses by the base. One start on Steel Jungle has no room for a factory between them: the commander
+  stood there with full stores.
+
+| Metal made | Without it | With it |
+| --- | --- | --- |
+| Town & Country, each of 4 players, 8 minutes | 700 to 1,250 | 5,700 to 6,800 |
+| Steel Jungle, each of 4 players, 8 minutes, both seats | 740 to 780 | 3,700 to 6,000 |
+| Ring Atoll, AI Plus's 3 of 6 players together, 22 minutes, both seats | 32,700, 37,200 | 33,600, 36,900 |
+
+**Dragon's teeth** (`src/ground.rs`), tested in 480 duels on flat ground (`duel`, `duel.py`): one tower against three to six units of eight
+kinds, three times each. The row of 2.2 was nearly useless.
+
+| In front of the tower | Light laser tower stands | Health left to the attackers | Heavy laser tower stands |
+| --- | --- | --- | --- |
+| nothing | 3 of 24 | 1,454 | 18 of 24 |
+| five teeth, 4 cells out, 2 cells between them (2.2) | 5 of 24 | 1,116 | 17 of 24 |
+| seven teeth, side by side, right at the tower (2.3) | 12 of 24 | 600 | 23 of 24 |
+| a second tower instead | 9 of 24 | 663 | 24 of 24 |
+
+Seven teeth cost 70 metal and 1,750 energy, a second light laser tower 262 and 2,546. So the row is closed now, and every gun tower gets
+one, not only one that was lost before: one of three builders or more is on it while the stores have 20% of their metal and 40% of their
+energy (`TEETH_ALL`, `TEETH_BUILDERS`). A row is not built where it would shut a way at both its ends. The duels had the enemy come
+straight at the row; one that comes at a slant was not measured. In matches the teeth changed nothing that could be measured: on Ring Atoll an
+AI built 0 to 4 of them in 22 minutes, as its metal store is empty most of the time, and lost only one or two gun towers.
+
 ### Since 2.1: flaws seen in people's matches (2.2)
 
 Four computer players' flaws in the log of a person's match, and one wish, put right. Each is behind a knob.

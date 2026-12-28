@@ -25,6 +25,10 @@ pub mod sea;
 #[path = "ground.rs"]
 pub mod ground;
 
+/// Scrap: metal that lies about, taken by the builders. A part of the plan; every place that asks it is marked "Scrap".
+#[path = "scrap.rs"]
+mod scrap;
+
 /// Room: what is done when the land by the base is full. A part of the plan; every place that asks it is marked "Room".
 #[path = "room.rs"]
 mod room;
@@ -45,6 +49,8 @@ pub enum Want {
     Tower,
     /// An energy storage building (`energy::STORE`).
     Storage,
+    /// Scrap: a building that holds metal.
+    Bunker,
 }
 
 /// A site that was ordered built on: kept for a while so that a second builder is not sent to it, and so that a site
@@ -146,6 +152,8 @@ pub struct Memory {
     barren: bool,
     /// Room: what it keeps.
     room: room::Memory,
+    /// Scrap: what it keeps.
+    scrap: scrap::Memory,
     /// Help: whether the player can feed builders that guard a factory.
     fed: bool,
     /// Second tier: what it keeps.
@@ -176,6 +184,7 @@ pub const NO_MEMORY: Memory = Memory {
     dry: false,
     barren: false,
     room: room::NO_MEMORY,
+    scrap: scrap::NO_MEMORY,
     fed: false,
     tier: tier::NO_MEMORY,
 };
@@ -218,7 +227,7 @@ impl Memory {
     /// Whether a builder on its way to a site, or to a building it is to help, has stood in one cell for the seconds
     /// of `UNSTICK`, or has come no nearer the place for those of `UNSTICK_FAR`.
     fn stood(&mut self, unit: Unit, now: u32) -> bool {
-        let order = unit.order().filter(|o| (o.kind() == game::ORDER_BUILD || o.kind() == game::ORDER_HELP) && o.state() <= 1);
+        let order = unit.order().filter(|o| matches!(o.kind(), game::ORDER_BUILD | game::ORDER_HELP | game::ORDER_CLEAR) && o.state() <= 1);
         // Help: a builder that guards a factory stays where it helps.
         let order = order.filter(|_| unit.guard().is_none());
         let walking = order.is_some();
@@ -502,7 +511,7 @@ const BARREN_FIRST: u32 = knob!("BARREN_FIRST", 4) as u32;
 
 /// Whether the player's start has no deposit (`BARREN_MAKERS`).
 fn barren(c: &Census, memory: &Memory, now: u32) -> bool {
-    BARREN_MAKERS > 0 && memory.dry && c.extractors + memory.pending(Want::Extractor, now) < OPENING_EXTRACTORS
+    BARREN_MAKERS > 0 && memory.dry && !memory.scrap.rich() && c.extractors + memory.pending(Want::Extractor, now) < OPENING_EXTRACTORS
 }
 
 /// Metal is piling up: more than the player is spending, with the store well filled. (Second tier: but not metal
@@ -587,6 +596,17 @@ fn wants(player: Player, c: &Census, memory: &Memory, now: u32) -> [Option<Want>
     if factories == 0 {
         add(Want::Factory);
     }
+    // Scrap: with metal to be had for the taking, energy is what holds the building up.
+    if memory.scrap.rich() && factories > 0 {
+        let rated: f32 = player.units().filter(|u| is_energy(u.def())).map(|u| u.def().energy_out()).sum();
+        if rated + 20.0 * memory.pending(Want::Energy, now) as f32 <= scrap::ENERGY * factories as f32 {
+            add(Want::Energy);
+        }
+        // What is over a full store is lost, and a house holds more than the store does.
+        if scrap::store_wanted(player, memory.pending(Want::Bunker, now)) {
+            add(Want::Bunker);
+        }
+    }
     // Energy before it runs out (`ENERGY_KEEP`): the store is what the commander's D-gun fires from, and with the
     // rule above alone more energy is wanted only once the store is nearly empty.
     if ENERGY_KEEP > 0.0 && factories > 0 && player.energy() < ENERGY_KEEP * player.energy_capacity() && income < ENERGY_MARGIN * usage {
@@ -627,7 +647,7 @@ fn wants(player: Player, c: &Census, memory: &Memory, now: u32) -> [Option<Want>
     // Room: with the land full, or with few extractors and no deposit left for another, metal is made from energy: the next
     // metal maker once the energy buildings give what runs it beside all else, and more of them until they do. Only from metal
     // the factories leave.
-    if (memory.room.full() || (memory.dry && extractors < room::SCARCE)) && !metal_rich && player.metal() >= room::SPARE * player.metal_capacity() && makers < room::MAKERS {
+    if (memory.room.full() || (memory.dry && extractors < room::SCARCE)) && (scrap::MAKERS || !memory.scrap.rich()) && !metal_rich && player.metal() >= room::SPARE * player.metal_capacity() && makers < room::MAKERS {
         let rated: f32 = player.units().filter(|u| is_energy(u.def())).map(|u| u.def().energy_out()).sum();
         add(if rated - usage >= MAKER_SPARE * (makers + 1) as f32 { Want::Maker } else { Want::Energy });
     }
@@ -681,6 +701,7 @@ pub fn fits(def: Def, want: Want) -> bool {
         Want::Maker => def.makes_metal(),
         Want::Tower => !def.is_builder() && !def.extracts_metal() && !def.makes_metal() && !is_energy(def) && def.firepower() > 0.0,
         Want::Storage => crate::energy::is_store(def),
+        Want::Bunker => scrap::is_store(def),
     }
 }
 
@@ -690,7 +711,7 @@ pub fn fits(def: Def, want: Want) -> bool {
 fn rate(def: Def, kind: u32, want: Want, player: Player, world: &World) -> f32 {
     let cost = def.metal_cost().max(1.0);
     match want {
-        Want::Extractor | Want::Maker | Want::Storage => -cost,
+        Want::Extractor | Want::Maker | Want::Storage | Want::Bunker => -cost,
         // The cheapest (an anti-air tower, where a constructor has one), or by what it is worth in a fight for its metal.
         Want::Tower if TOWER_BY_WORTH => crate::army::sqrt(def.max_health() as f32 * def.firepower()) / cost,
         Want::Tower => -cost,
@@ -1065,7 +1086,7 @@ fn apron_blocked(at: Cell, def: Def) -> u32 {
 fn base_site(def: Def, around: Cell, builder: Unit, player: Player, memory: &Memory, now: u32) -> Option<Cell> {
     // The search as it always was, and where that finds nothing once more on the map alone (`SITE_ON_MAP`).
     let site = base_site_on(def, around, builder, player, memory, now, SITE_ON_MAP >= 3);
-    let again = SITE_ON_MAP == 2 || (SITE_ON_MAP == 1 && memory.barren);
+    let again = SITE_ON_MAP == 2 || (SITE_ON_MAP == 1 && (memory.barren || memory.scrap.rich()));
     site.or_else(|| if again { base_site_on(def, around, builder, player, memory, now, true) } else { None })
 }
 
@@ -1149,7 +1170,7 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
         // Energy: an energy building is left for a builder nearer the base (`energy::NEARER`), and a storage
         // building for one that is at the base.
         || (want == Want::Energy && left_to_nearer(builder, world.home, player, crate::energy::NEARER))
-        || (want == Want::Storage && out > crate::energy::AT_BASE);
+        || (matches!(want, Want::Storage | Want::Bunker) && out > crate::energy::AT_BASE);
     let tries = if passed { 0 } else { CHOICES };
     // Room: whether a type for land was tried and had no site.
     let mut no_room = false;
@@ -1177,7 +1198,7 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
                 site
             }
             Want::Tower => base_site(def, front, builder, player, memory, now),
-            Want::Factory | Want::Storage => base_site(def, home, builder, player, memory, now),
+            Want::Factory | Want::Storage | Want::Bunker => base_site(def, home, builder, player, memory, now),
             Want::Energy | Want::Maker => {
                 let afield = BUILD_AFIELD > 0 && out > BUILD_AFIELD;
                 base_site(def, if afield { builder.cell() } else { home }, builder, player, memory, now)
@@ -1285,7 +1306,7 @@ fn worth_of(offer: &Offer, def: Def, factory: Def) -> f32 {
 
 /// What an idle factory makes next: a constructor while the player is short of them, then of the fighting units worth
 /// making the one the player has fewest of for its worth.
-fn produce(factory: Unit, player: Player, c: &Census, world: &World) -> Option<Offer> {
+fn produce(factory: Unit, player: Player, c: &Census, scrap: bool, world: &World) -> Option<Offer> {
     // Sight: a scout the player is short of comes before anything else the factory can make but the first constructor.
     if let Some(made) = crate::scout::produce(factory, c.constructors) {
         return Some(made);
@@ -1303,7 +1324,7 @@ fn produce(factory: Unit, player: Player, c: &Census, world: &World) -> Option<O
     let kept = (CONSTRUCTORS + more).min(CONSTRUCTORS_MOST.max(CONSTRUCTORS));
     let constructors = if c.fighters < FIGHTERS_FIRST { EARLY_CONSTRUCTORS.min(CONSTRUCTORS) } else { kept };
     // Second tier: one more while a constructor is kept at the advanced factory (`tier::spare`).
-    if c.constructors < constructors + metal_rich(player) as u32 + tier::spare() {
+    if c.constructors < constructors + if scrap { scrap::BUILDERS } else { metal_rich(player) as u32 } + tier::spare() {
         // Second tier: an advanced constructor is not one of these, and the advanced factory makes it only once.
         if let Some(made) = best_of(factory, |d| is_constructor(d) && !d.flies() && !tier::advanced(d), |_, d| -d.metal_cost()) {
             return Some(made);
@@ -1491,6 +1512,8 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     let c = census(player, memory, now);
     // A start with no deposit (`BARREN_MAKERS`). Sea: it builds an extractor under water by the base, where the
     // land is joined too.
+    // (Scrap: nor one that has metal lying about.)
+    scrap::look(&mut memory.scrap, world.home, now);
     memory.barren = barren(&c, memory, now);
     sea::barren(memory.barren, world.home);
     // Energy: what the player's units make and draw (`energy::AHEAD`, `energy::BOMBER_SPARE`).
@@ -1535,8 +1558,12 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             let tower = tower || sea::gun(builder).is_some_and(|(kind, around)| build_around(builder, kind, around, player, memory, now));
             // Second tier: the advanced factory comes before the wants once the first tier is running.
             let tower = tower || tier::factory(builder, player, memory, &c, world, now);
+            // Scrap: metal that lies about, while the store is low.
+            let free = |memory: &Memory, at: Cell| !memory.barred(at, builder.kind()) && (!builder.def().is_commander() || crate::caution::allowed(builder, at));
+            let tower = tower || scrap::take(builder, player, world.home, |at| free(memory, at));
             // Dragon's teeth at a gun tower that was built again.
-            let tower = tower || ground::teeth(builder, player, memory, world, now);
+            // (And at the others: one builder of several is on them at a time.)
+            let tower = tower || ground::teeth(builder, player, memory, world, c.constructors >= ground::TEETH_BUILDERS, now);
             let mut busy = tower || wants(player, &c, memory, now).into_iter().flatten().any(|want| build(builder, want, false, player, memory, world, now));
             if !busy {
                 // Nothing to build: the nearest building that is not finished is helped along. (Second tier: but not
@@ -1558,6 +1585,8 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
                 busy = build(builder, Want::Extractor, true, player, memory, world, now);
             }
             // Room and Help: with nothing to build and nothing to help, a site is cleared of its trees or a factory guarded.
+            // Scrap: or the ground by the base is cleared of its houses.
+            busy = busy || (memory.scrap.rich() && scrap::clear(builder, player, world.home, |at| free(memory, at)));
             if !busy && !room::clear(builder, player, c.factories, memory, world, now) && !help::guard(builder, player, memory.fed, world) {
                 room::go_home(builder, world.home);
             }
@@ -1573,7 +1602,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     // Factory Roulette: what was rolled is put away and the dice are rolled before the factories are given work.
     let told = crate::roulette::pass(player, c.constructors, world);
     for factory in c.idle_factories.iter().filter(|&f| !told.has(f)) {
-        if let Some(made) = produce(factory, player, &c, world) {
+        if let Some(made) = produce(factory, player, &c, memory.scrap.rich(), world) {
             crate::roulette::queue(factory, made);
         }
     }

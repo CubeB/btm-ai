@@ -1,0 +1,4 @@
+{"format": 1, "name": "Duel", "version": "1.0", "requires": {"hooks": 1, "lua": 1},
+ "parts": [{"kind": "lua", "name": "duel.lua"}],
+ "sends": ["UNITS_CREATE", "UNITS_KILL", "FEATURES_PLACE", "FEATURES_REMOVE", "ORDERS_COMMAND", "PLAYERS_SET_STORE"],
+ "hooks": [{"hook": "GameFrame", "part": "duel.lua"}, {"hook": "UnitDestroyed", "part": "duel.lua"}]}

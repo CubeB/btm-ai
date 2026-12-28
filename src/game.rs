@@ -1279,7 +1279,13 @@ pub fn order_reclaim(builder: Unit, target: Unit) -> bool {
     order(builder, To::Reclaim, Some(target), None, [0; 2])
 }
 
-/// Orders a builder to take away the tree on a cell, in place of what it was doing. Whether it can.
+/// The metal and the energy of the thing counted from a cell, as `MetalRow::scrap`.
+pub fn scrap(at: Cell) -> Option<[f32; 2]> {
+    let size = map_size();
+    if at.x < 0 || at.y < 0 || at.x >= size.x || at.y >= size.y { None } else { metal_row(at.y).scrap(at.x) }
+}
+
+/// Orders a builder to take away the tree or another thing on a cell, in place of what it was doing. Whether it can.
 pub fn order_clear(builder: Unit, at: Cell) -> bool {
     let pos = [(2 * at.x + 1).wrapping_shl(19), 0, (2 * at.y + 1).wrapping_shl(19)];
     order(builder, To::Clear, None, Some(pos), [0; 2])
@@ -1355,6 +1361,17 @@ impl Player {
 }
 
 impl MetalRow {
+    /// The metal and the energy that a builder gets from the thing counted from the row's cell `x`, which must be on the map: none
+    /// where nothing is counted from it, and where that can't be taken away.
+    pub fn scrap(&self, x: i32) -> Option<[f32; 2]> {
+        let word = ru16(self.0 + L::Cell::SIZE * x as u32 + L::Cell::feature);
+        if word >= 0xfffb || word >= r32(game() + L::Game::featureCount) || feature_flags(word) & FEATURE_RECLAIMABLE == 0 {
+            return None;
+        }
+        let feature = address(r32(game() + L::Game::features)) + L::Feature::SIZE * word;
+        Some([rf(feature + L::Feature::metal), rf(feature + L::Feature::energy)])
+    }
+
     /// The mark of the unit that holds the row's cell `x`, which must be on the map: 0 where none does.
     pub fn holder(&self, x: i32) -> u32 {
         ru16(self.0 + L::Cell::SIZE * x as u32 + L::Cell::unit)
@@ -1362,7 +1379,7 @@ impl MetalRow {
 }
 
 /// The kind of the order to reclaim a feature (`Reclaim`).
-const ORDER_CLEAR: u32 = 32;
+pub const ORDER_CLEAR: u32 = 32;
 /// The kind of the order to reclaim a unit (`ReclaimUnit`).
 pub const ORDER_RECLAIM: u32 = 33;
 
@@ -1379,6 +1396,11 @@ impl Def {
     /// The energy the unit adds to what the player's store holds.
     pub fn energy_storage(self) -> f32 {
         rf(self.0 + L::UnitDef::energystorage)
+    }
+
+    /// The metal the unit adds to what the player's store holds.
+    pub fn metal_storage(self) -> f32 {
+        rf(self.0 + L::UnitDef::metalstorage)
     }
 }
 

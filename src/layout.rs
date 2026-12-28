@@ -16,6 +16,7 @@ pub mod Cell {
 
 pub mod Feature {
     pub const energy: u32 = 236;
+    pub const metal: u32 = 240;
     pub const flags16: u32 = 254;
     pub const SIZE: u32 = 256;
 }
@@ -150,6 +151,7 @@ pub mod UnitDef {
     pub const windgenerator: u32 = 466;
     pub const tidalgenerator: u32 = 470;
     pub const energystorage: u32 = 482;
+    pub const metalstorage: u32 = 486;
     pub const buildtime: u32 = 490;
     pub const weapons: u32 = 494;
     pub const maxHealth: u32 = 506;

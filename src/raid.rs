@@ -68,6 +68,23 @@ const TRACE: bool = knob!("RAID_TRACE", 0) != 0.0;
 const JOIN: u32 = knob!("RAID_JOIN", 900) as u32;
 const REST: u32 = knob!("RAID_REST", 1800) as u32;
 
+/// Whether raiders go only together: one at the base waits there until so many can leave with it, and what is left of a party
+/// comes home when it is fewer. (Without it each one made after the party left crossed the map alone, and so did the last of
+/// a party: in two matches all 32 of the units that died away from home had no more than one other near them.)
+const TOGETHER: bool = knob!("RAID_TOGETHER", 1) != 0.0;
+/// Who goes to look alone costs no more than this, in metal: a scout, and no tank.
+const LOOK_COST: f32 = knob!("RAID_LOOK_COST", 70);
+
+/// How many go together.
+fn least() -> usize {
+    LEAST
+}
+
+/// Whether a raider may go to look by itself.
+fn looks_alone(unit: Unit) -> bool {
+    !TOGETHER || army::metal(unit.def()) <= LOOK_COST
+}
+
 /// The most raiders a party holds.
 const MOST: usize = 8;
 
@@ -628,7 +645,8 @@ pub fn pass(slot: u32, wave: &army::Memory, world: &World, now: u32) {
         p.idle_since = None;
         p.out = false;
         p.target = None;
-    } else if count >= LEAST {
+    } else if TOGETHER || count >= least() {
+        // (`pass_on` says who may leave.)
         p.out = true;
     }
     let rally = world.front;
@@ -664,7 +682,7 @@ pub fn pass(slot: u32, wave: &army::Memory, world: &World, now: u32) {
     // (With scouts out, they find it.)
     let unfound = fog() && !crate::scout::any() && !sight::enemy(slot).any(|k| !k.def.mobile());
     if !p.out || world.target.is_none() || unfound {
-        let scout = p.units().next().filter(|_| unfound);
+        let scout = p.units().find(|u| looks_alone(*u)).filter(|_| unfound);
         let look = scout.and_then(|lead| look_point(p, field, slot, lead, false));
         p.looks(slot, look, now);
         for unit in p.units() {
@@ -727,17 +745,24 @@ fn pass_on(p: &mut Party, slot: u32, world: &World, field: &Field, commander: Op
     let rally = world.front;
     let mut look = None;
     let mut looker = None;
+    // Whether those away from the base are enough to go on, and those at it enough to leave, by themselves or after the others.
+    let away = p.units().filter(|u| cells(u.cell(), world.home) > ENLIST).count();
+    let goes_on = !TOGETHER || away >= least().min(2);
+    let leaves = !TOGETHER || p.count().saturating_sub(away) >= least();
+    if !goes_on && !leaves {
+        p.target = None;
+    }
     if p.target.is_none() {
         // The raider that is farthest out leads: the one nearest the enemy.
         let towards = world.target.map_or([0; 2], |t| sight::place(slot, t));
         if let Some(lead) = p.units().min_by_key(|u| far(place(*u), towards) as i32) {
-            p.target = choose(p, field, slot, lead, commander, terrain::crosses(lead.def()), now);
+            p.target = if goes_on || leaves { choose(p, field, slot, lead, commander, terrain::crosses(lead.def()), now) } else { None };
             p.nearest = i32::MAX;
             p.nearest_at = now;
             // Sight: with no target it knows of that is safe, the party, or one of it, goes to look for one.
             if fog() && LOOKERS > 0 && p.target.is_none() && !crate::scout::any() {
                 look = look_point(p, field, slot, lead, true);
-                looker = Some(lead);
+                looker = p.units().filter(|u| looks_alone(*u)).min_by(|a, b| army::metal(a.def()).total_cmp(&army::metal(b.def())));
             }
         }
     }
@@ -755,8 +780,7 @@ fn pass_on(p: &mut Party, slot: u32, world: &World, field: &Field, commander: Op
     p.looks(slot, look, now);
     // Where the target is known to be, and whether a raider sees it.
     let aim = p.target.and_then(|t| sight::known(slot, t.unit));
-    // Each raider goes for the target if its own way there is clear, and home if not: one made after the party left
-    // crosses the map alone.
+    // Each raider goes for the target if its own way there is clear, and home if not.
     // But while an enemy fighting unit is at the base, the raiders near the base fight it, as the army's units there
     // do: a base that is lost while its raiders kill extractors has lost.
     let intruder = world.intruder.filter(|i| DEFEND && !field.deadly(sight::place(slot, *i)));
@@ -781,7 +805,7 @@ fn pass_on(p: &mut Party, slot: u32, world: &World, field: &Field, commander: Op
             continue;
         }
         match (p.target, aim) {
-            (Some(target), Some(aim)) if field.clear(from, aim.place, p.strength(from)) => {
+            (Some(target), Some(aim)) if (if cells(unit.cell(), world.home) > ENLIST { goes_on } else { leaves }) && field.clear(from, aim.place, p.strength(from)) => {
                 // A target that dies is the raid's kill when a raider at it saw it.
                 at_it |= aim.visible && within(from, aim.place, unit.def().steady_range().max(NEAR));
                 if unit.order_target() != Some(target.unit) && !sight::attack(slot, unit, target.unit) {

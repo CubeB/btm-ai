@@ -9,8 +9,10 @@ game's own and those of other mods.
 - It gathers its army and attacks in waves: your buildings first, and your commander when the wave is strong enough,
   sooner if it is ahead. Raiders with nothing to attack join the army.
 - Its waves grow as the match goes on.
-- Units that wait for a wave stand guard at its far extractors, and it puts dragon's teeth in front of a tower it has to
-  build again. A deposit it keeps losing is left alone for a while.
+- It takes houses, cars and wrecks apart for their metal, and lives on that where there are few deposits.
+- Units that go to look for your base go together, and its raiders in twos or more: they no longer come to your towers one by one.
+- Units that wait for a wave stand guard at its far extractors, and a closed row of dragon's teeth goes up right in front of its gun
+  towers when it has metal and energy to spare. A deposit it keeps losing is left alone for a while.
 - When the land by its base is full it builds closer together, clears trees, and puts tidal generators, metal makers and shipyards on
   the water. Where there are few deposits it makes metal from energy, early and with up to 16 metal makers.
 - Builders with nothing to build help a factory, and guns that reach far answer ships off its coast.

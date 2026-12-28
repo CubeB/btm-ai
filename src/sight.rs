@@ -42,6 +42,8 @@ const LOOK_AGAIN: u32 = 7200;
 const BASE: i32 = 48;
 /// With nothing of an enemy known, the army goes to a start position only after this tick (`scout`).
 const MARCH_AFTER: u32 = crate::knob::knob!("FOG_MARCH", 0) as u32;
+/// Whether the units that go to look go together.
+const MARCH: bool = crate::knob::knob!("MARCH", 1) != 0.0;
 
 /// What a contact is known to be.
 const MOBILE: u8 = 1;
@@ -199,6 +201,11 @@ fn square_of(slot: u32, at: Cell) -> usize {
 pub fn seen_ago(slot: u32, at: Cell, now: u32) -> Option<u32> {
     let second = SEEN_AT.get(square_of(slot, at)) as u32;
     (second > 0).then(|| now.saturating_sub((second - 1) * 30))
+}
+
+/// Whether the square a cell is in was ever seen by the player.
+pub fn seen(slot: u32, at: Cell) -> bool {
+    SEEN_AT.get(square_of(slot, at)) > 0
 }
 
 /// Marks the square a place is in as seen now: for one a scout has found no way to, too.
@@ -874,7 +881,8 @@ pub fn look(slot: u32, home: Cell, stuck: bool) -> World {
 }
 
 /// With no enemy remembered, what the player's fighting units do: enough of them together go to look at the start
-/// position the enemy is taken to be at, and until then they gather in front of the base. What comes to the base is
+/// position the enemy is taken to be at, and until then they gather in front of the base. Only those that stand there go
+/// (`MARCH`): sent each as it came from the factory, they came to the towers one by one. What comes to the base is
 /// fought. The raiders, the scouts and the air arm's units are not the army's.
 pub fn scout(slot: u32, world: &World) {
     if !fog() || world.target.is_some() {
@@ -887,13 +895,14 @@ pub fn scout(slot: u32, world: &World) {
             army::is_fighter(u.def()) && !u.unfinished() && goes(u.def()) && !crate::air::keeps(u.def(), world) && !crate::raid::holds(slot, *u) && !crate::scout::holds(*u)
         })
     };
-    let count = army().count() as u32;
+    let gathered = |u: &Unit| !MARCH || u.free() && distance(u.cell(), world.front) <= 2 * army::RALLY_NEAR;
+    let count = army().filter(gathered).count() as u32;
     let march = if crate::scout::any() { game::ticks() >= MARCH_AFTER && count >= army::WAVE_SIZE } else { count >= army::WAVE_LEAST };
     let point = scout_point(slot, world.home).filter(|_| march);
     for unit in army().filter(|u| u.free()) {
         if let Some(intruder) = world.intruder {
             attack(slot, unit, intruder);
-        } else if let Some(point) = point {
+        } else if let Some(point) = point.filter(|_| gathered(&unit)) {
             game::order_move(unit, army::world_pos(point));
         } else if distance(unit.cell(), world.front) > army::RALLY_NEAR {
             game::order_move(unit, army::world_pos(world.front));
