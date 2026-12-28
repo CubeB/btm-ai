@@ -136,7 +136,7 @@ fn pass(player: u32, s: &mut PlayerState) {
     let world = army::look(player, home, s.army.stuck());
     caution::begin(world.home);
     air::look(player, &mut s.air, &world);
-    plan::sea::look(player, &mut s.sea, &world, s.army.stuck(), now);
+    plan::sea::look(player, &mut s.sea, &world, s.army.stuck(), s.plan.land_full(), now);
     army::navy(plan::sea::navy());
     scout::pass(player, &mut s.scout, &world, |unit| s.army.in_wave(unit), now);
     plan::pass(player, &mut s.plan, &world, now);

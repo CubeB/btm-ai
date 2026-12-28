@@ -25,6 +25,14 @@ pub mod sea;
 #[path = "ground.rs"]
 pub mod ground;
 
+/// Room: what is done when the land by the base is full. A part of the plan; every place that asks it is marked "Room".
+#[path = "room.rs"]
+mod room;
+
+/// Help: builders with nothing to build guard a factory. A part of the plan.
+#[path = "help.rs"]
+mod help;
+
 /// What a builder may be asked for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Want {
@@ -136,6 +144,10 @@ pub struct Memory {
     /// as the pass in hand found it.
     dry: bool,
     barren: bool,
+    /// Room: what it keeps.
+    room: room::Memory,
+    /// Help: whether the player can feed builders that guard a factory.
+    fed: bool,
     /// Second tier: what it keeps.
     tier: tier::Memory,
 }
@@ -163,10 +175,17 @@ pub const NO_MEMORY: Memory = Memory {
     shut_since: 0,
     dry: false,
     barren: false,
+    room: room::NO_MEMORY,
+    fed: false,
     tier: tier::NO_MEMORY,
 };
 
 impl Memory {
+    /// Whether the land by the base is full (`room.rs`).
+    pub fn land_full(&self) -> bool {
+        self.room.full()
+    }
+
     /// The middle of the player's base: where its commander stands when this is first asked, or its first unit.
     pub fn settle(&mut self, player: Player) -> Option<Cell> {
         if self.anchor.is_none() {
@@ -200,6 +219,8 @@ impl Memory {
     /// of `UNSTICK`, or has come no nearer the place for those of `UNSTICK_FAR`.
     fn stood(&mut self, unit: Unit, now: u32) -> bool {
         let order = unit.order().filter(|o| (o.kind() == game::ORDER_BUILD || o.kind() == game::ORDER_HELP) && o.state() <= 1);
+        // Help: a builder that guards a factory stays where it helps.
+        let order = order.filter(|_| unit.guard().is_none());
         let walking = order.is_some();
         let (number, at) = (unit.number() as u16, (unit.cell().x as i16, unit.cell().y as i16));
         let known = self.walkers.iter().position(|w| w.number == number);
@@ -269,14 +290,14 @@ impl Memory {
 
     fn near_kept(&self, at: Cell, now: u32) -> bool {
         let near = |first: Cell| (first.x - at.x).abs() <= SITE_CLEAR && (first.y - at.y).abs() <= SITE_CLEAR;
-        self.fresh(now).any(|s| near(s.at)) || held().iter().any(|&(first, _)| near(first))
+        self.fresh(now).any(|s| near(s.at)) || held().any(|(first, _)| near(first))
     }
 }
 
 /// The ground of the orders to build that the player's builders hold, each as a first cell and a size (`SITE_HELD`;
 /// none without it). One table for the pass in hand.
 const HELD: usize = 16;
-static mut HELD_AT: [(Cell, Cell); HELD] = [(NOWHERE, NOWHERE); HELD];
+static mut HELD_AT: [[i16; 4]; HELD] = [[0; 4]; HELD];
 static mut HELD_COUNT: usize = 0;
 
 /// Forgets what a pass before this one left in the window: the tables of the pass in hand.
@@ -291,9 +312,10 @@ pub fn begin() {
     tier::begin();
 }
 
-fn held() -> &'static [(Cell, Cell)] {
+fn held() -> impl Iterator<Item = (Cell, Cell)> {
     // SAFETY: the module runs on one thread, and the table is written only by `census`, which has returned.
-    unsafe { &(&*(&raw const HELD_AT))[..HELD_COUNT] }
+    let held = unsafe { &(&*(&raw const HELD_AT))[..HELD_COUNT] };
+    held.iter().map(|h| h.map(i32::from)).map(|[x, y, w, h]| (Cell { x, y }, Cell { x: w, y: h }))
 }
 
 /// How many of each unit type the player has, finished or not. One table for the pass in hand.
@@ -406,7 +428,8 @@ fn census(player: Player, memory: &mut Memory, now: u32) -> Census {
                     if let Some(order) = unit.order().filter(|o| o.kind() == game::ORDER_BUILD) {
                         let (what, middle) = (Def::of_kind(order.build_kind()), order.cell());
                         let foot = what.footprint();
-                        held[*held_count] = claim(Cell { x: middle.x - foot.x / 2, y: middle.y - foot.y / 2 }, what);
+                        let (first, size) = claim(Cell { x: middle.x - foot.x / 2, y: middle.y - foot.y / 2 }, what);
+                        held[*held_count] = [first.x, first.y, size.x, size.y].map(|n| n as i16);
                         *held_count += 1;
                     }
                 }
@@ -474,8 +497,8 @@ const MAKER_SPARE: f32 = 60.0;
 /// water by the base, where the land is joined too.) With the plan's other rules alone a metal maker waits for a full
 /// store and energy to spare, which nothing builds: on Steel Jungle and Town & Country a player made 1 metal a
 /// second for twenty minutes.
-const BARREN_MAKERS: u32 = knob!("BARREN_MAKERS", 8) as u32;
-const BARREN_FIRST: u32 = knob!("BARREN_FIRST", 2) as u32;
+const BARREN_MAKERS: u32 = knob!("BARREN_MAKERS", 16) as u32;
+const BARREN_FIRST: u32 = knob!("BARREN_FIRST", 4) as u32;
 
 /// Whether the player's start has no deposit (`BARREN_MAKERS`).
 fn barren(c: &Census, memory: &Memory, now: u32) -> bool {
@@ -601,6 +624,13 @@ fn wants(player: Player, c: &Census, memory: &Memory, now: u32) -> [Option<Want>
     if barren && makers < BARREN_MAKERS {
         add(maker_or_energy());
     }
+    // Room: with the land full, or with few extractors and no deposit left for another, metal is made from energy: the next
+    // metal maker once the energy buildings give what runs it beside all else, and more of them until they do. Only from metal
+    // the factories leave.
+    if (memory.room.full() || (memory.dry && extractors < room::SCARCE)) && !metal_rich && player.metal() >= room::SPARE * player.metal_capacity() && makers < room::MAKERS {
+        let rated: f32 = player.units().filter(|u| is_energy(u.def())).map(|u| u.def().energy_out()).sum();
+        add(if rated - usage >= MAKER_SPARE * (makers + 1) as f32 { Want::Maker } else { Want::Energy });
+    }
     // Energy: a storage building while the store is full (`energy::STORE`); more energy by what will be drawn, or
     // for a bomber that waits for it (`energy::AHEAD`, `energy::BOMBER_SPARE`).
     if crate::energy::store_wanted(player) {
@@ -706,7 +736,9 @@ fn choose(builder: Unit, want: Want, skip: usize, world: &World) -> Option<u32> 
             if !sea::fits(builder, def, want).unwrap_or_else(|| fits(def, want)) || passed[..round].contains(&kind) {
                 continue;
             }
-            let rating = rate(def, kind, want, Player::of_slot(builder.owner()), world);
+            // Room: with the land full, what stands on the water is tried first.
+            let first = want != Want::Extractor && sea::first(def);
+            let rating = rate(def, kind, want, Player::of_slot(builder.owner()), world) + if first { 10_000_000.0 } else { 0.0 };
             if best.is_none_or(|(_, r)| rating > r) {
                 best = Some((kind, rating));
             }
@@ -976,15 +1008,17 @@ fn claim(at: Cell, def: Def) -> (Cell, Cell) {
 /// Whether a building, its first cell at `at`, would stand too near one the player has or has ordered.
 fn crowded(at: Cell, def: Def, player: Player, memory: &Memory, now: u32) -> bool {
     let (at, foot) = claim(at, def);
+    // Room: nearer to each other once the land is full.
+    let gap = memory.room.gap();
     let near = |first: Cell, size: Cell| {
-        at.x < first.x + size.x + GAP && first.x < at.x + foot.x + GAP && at.y < first.y + size.y + GAP && first.y < at.y + foot.y + GAP
+        at.x < first.x + size.x + gap && first.x < at.x + foot.x + gap && at.y < first.y + size.y + gap && first.y < at.y + foot.y + gap
     };
     player.units().filter(|u| !u.def().mobile()).any(|u| {
         let size = u.def().footprint();
         let (first, size) = claim(Cell { x: u.cell().x - size.x / 2, y: u.cell().y - size.y / 2 }, u.def());
         near(first, size)
     }) || memory.fresh(now).any(|s| near(s.at, s.size))
-        || held().iter().any(|&(first, size)| near(first, size))
+        || held().any(|(first, size)| near(first, size))
 }
 
 /// How many cells of a factory's apron, its first cell at `at`, what it makes cannot stand on: steep ground, water,
@@ -1117,6 +1151,8 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
         || (want == Want::Energy && left_to_nearer(builder, world.home, player, crate::energy::NEARER))
         || (want == Want::Storage && out > crate::energy::AT_BASE);
     let tries = if passed { 0 } else { CHOICES };
+    // Room: whether a type for land was tried and had no site.
+    let mut no_room = false;
     for skip in 0..tries {
         let Some(kind) = choose(builder, want, skip, world) else { break };
         let def = Def::of_kind(kind);
@@ -1147,6 +1183,12 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
                 base_site(def, if afield { builder.cell() } else { home }, builder, player, memory, now)
             }
         };
+        if !def.needs_water() {
+            no_room |= site.is_none();
+            if site.is_some() {
+                memory.room.searched(want, true);
+            }
+        }
         if let Some(at) = site.filter(|&at| !builder.def().is_commander() || crate::caution::allowed(builder, at)) {
             game::order_build(builder, kind, at);
             let (first, size) = claim(at, def);
@@ -1162,6 +1204,9 @@ fn build(builder: Unit, want: Want, far: bool, player: Player, memory: &mut Memo
     }
     if audit::ON {
         audit::failed(want);
+    }
+    if no_room {
+        memory.room.searched(want, false);
     }
     // A search for an extractor's site that found none: with too few extractors, the start has no deposit (`barren`).
     memory.dry |= want == Want::Extractor;
@@ -1466,21 +1511,28 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
         let wanted = wants(player, &c, memory, now).map(|w| w.map_or(0, audit::class_of));
         audit::begin(slot, player, c.commander, recalled.is_some(), counts, wanted, now);
     }
-    if c.idle_builders.count > 0 {
-        let pick = memory.turn as usize % c.idle_builders.count;
-        memory.turn = memory.turn.wrapping_add(1);
-        if audit::ON {
-            audit::picked(slot, c.idle_builders.units[pick], c.idle_builders.units[pick] == recalled);
+    // Help: beside the idle builder whose turn it is, one that guards a factory is looked at for work.
+    let guarding = help::look(player, &mut memory.fed, recalled, now);
+    if c.idle_builders.count > 0 || guarding.is_some() {
+        let mut picked = None;
+        if c.idle_builders.count > 0 {
+            let pick = memory.turn as usize % c.idle_builders.count;
+            memory.turn = memory.turn.wrapping_add(1);
+            if audit::ON {
+                audit::picked(slot, c.idle_builders.units[pick], c.idle_builders.units[pick] == recalled);
+            }
+            picked = c.idle_builders.units[pick].filter(|&b| Some(b) != recalled);
         }
-        if let Some(builder) = c.idle_builders.units[pick].filter(|&b| Some(b) != recalled) {
+        for builder in [picked, guarding.filter(|&g| Some(g) != picked)].into_iter().flatten() {
             // One that is here because it stood on its way (`UNSTICK`) has an order still.
-            if UNSTICK > 0 && !builder.free() && !builder.stranded() {
+            if UNSTICK > 0 && !builder.free() && !builder.stranded() && builder.guard().is_none() {
                 memory.unstick(builder, now);
             }
             // Air arm: an anti-air tower comes before the wants where the enemy flies (`air::AA`).
             let tower = crate::air::tower(builder, world).is_some_and(|(kind, around)| build_around(builder, kind, around, player, memory, now));
             // Sea: a tower on water against the enemy's ships comes before the wants while they come near.
             let tower = tower || sea::tower(builder).is_some_and(|(kind, around)| build_around(builder, kind, around, player, memory, now));
+            let tower = tower || sea::gun(builder).is_some_and(|(kind, around)| build_around(builder, kind, around, player, memory, now));
             // Second tier: the advanced factory comes before the wants once the first tier is running.
             let tower = tower || tier::factory(builder, player, memory, &c, world, now);
             // Dragon's teeth at a gun tower that was built again.
@@ -1503,7 +1555,11 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
                 }
             }
             if !busy && IDLE_FAR && builder.def().is_commander() {
-                build(builder, Want::Extractor, true, player, memory, world, now);
+                busy = build(builder, Want::Extractor, true, player, memory, world, now);
+            }
+            // Room and Help: with nothing to build and nothing to help, a site is cleared of its trees or a factory guarded.
+            if !busy && !room::clear(builder, player, c.factories, memory, world, now) && !help::guard(builder, player, memory.fed, world) {
+                room::go_home(builder, world.home);
             }
         }
     }

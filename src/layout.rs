@@ -15,6 +15,7 @@ pub mod Cell {
 }
 
 pub mod Feature {
+    pub const energy: u32 = 236;
     pub const flags16: u32 = 254;
     pub const SIZE: u32 = 256;
 }

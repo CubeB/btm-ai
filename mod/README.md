@@ -11,6 +11,9 @@ game's own and those of other mods.
 - Its waves grow as the match goes on.
 - Units that wait for a wave stand guard at its far extractors, and it puts dragon's teeth in front of a tower it has to
   build again. A deposit it keeps losing is left alone for a while.
+- When the land by its base is full it builds closer together, clears trees, and puts tidal generators, metal makers and shipyards on
+  the water. Where there are few deposits it makes metal from energy, early and with up to 16 metal makers.
+- Builders with nothing to build help a factory, and guns that reach far answer ships off its coast.
 - Its commander uses the D-gun on any armed enemy that comes within reach, but stays out of enemy bases and keeps clear of an
   enemy commander.
 - With Factory Roulette 0.10.2 or 0.11.0 in the match it plays by its rules: it rolls, buys slots, keeps or discards what it

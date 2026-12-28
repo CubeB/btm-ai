@@ -454,6 +454,16 @@ impl Unit {
         core::iter::successors(order(r32(self.0 + L::Unit::list)), move |o| order(r32(o.0 + L::Order::next)))
     }
 
+    /// The guard order the unit holds: its first order, or one behind what the guard has given the unit to do (to
+    /// help the factory build, to repair it, to attack). Of an order given in this pass, only that one counts.
+    pub fn guard(self) -> Option<Order> {
+        let guards = |o: &Order| o.kind() == ORDER_GUARD || o.kind() == ORDER_AIR_GUARD;
+        match given_to(self) {
+            Some(i) => Some(Order(i as u32)).filter(guards),
+            None => self.queue().take(8).find(guards),
+        }
+    }
+
     /// Has nothing to do: no order, or the idle order a unit holds between orders, or the order a new unit has to clear
     /// its factory's pad, which an order to go somewhere does better. (An order to build has a mark of its own, but
     /// an order to move or to attack has none: only the idle order tells.)
@@ -558,6 +568,9 @@ pub const ORDER_HELP: u32 = 23;
 /// The kind of a factory's order to build (`BuildingBuild`), and of the order to wait (`Wait`).
 pub const ORDER_FACTORY: u32 = 12;
 const ORDER_WAIT: u32 = 66;
+/// The kind of the order to guard a unit: on the ground (`Follow_Ground`) and in the air (`VTOL_Follow`).
+const ORDER_GUARD: u32 = 18;
+const ORDER_AIR_GUARD: u32 = 49;
 
 /// An order given in this pass. What a mod sends is done only when the call has ended, so the unit's record has the order
 /// it had before: the parts of a pass read this first, or a second one would give its own order to a unit that has one.
@@ -772,6 +785,13 @@ impl Def {
         per * (low + high) as f32 / (2 * over) as f32
     }
 
+    /// Whether the yard map has a cell that must lie on a vent (the mark 0x80, `specs/map.md`).
+    pub fn needs_vent(self) -> bool {
+        let yard = address(r32(self.0 + L::UnitDef::yardmap));
+        let foot = self.footprint();
+        yard != 0 && (0..foot.x * foot.y).any(|k| r8(yard + k as u32) & 0x80 != 0)
+    }
+
     pub fn max_health(self) -> u32 {
         r32(self.0 + L::UnitDef::maxHealth)
     }
@@ -900,6 +920,15 @@ impl Def {
     /// Whether the type can be built with its footprint's first cell at `at`, and the metal under the footprint if so:
     /// the build test of `specs/map.md`, with no player and the type id 0.
     pub fn site_metal(self, at: Cell) -> Option<u32> {
+        self.site_test(at, false)
+    }
+
+    /// Whether it could be built there with the trees on the ground taken away.
+    pub fn site_cleared(self, at: Cell) -> bool {
+        self.site_test(at, true).is_some()
+    }
+
+    fn site_test(self, at: Cell, cleared: bool) -> Option<u32> {
         let (size, foot) = (map_size(), self.footprint());
         let yard = address(r32(self.0 + L::UnitDef::yardmap));
         if yard == 0 || at.x < 1 || at.y < 1 || at.x + foot.x >= size.x || at.y + foot.y >= size.y {
@@ -916,7 +945,7 @@ impl Def {
             if marks & 0x01 != 0 && r8(cell + L::Cell::flags) & 2 != 0 || marks & 0x06 != 0 && ru16(cell + L::Cell::unit) != 0 {
                 return None;
             }
-            if marks & 0x20 != 0 && feature_blocks(cell) || marks & 0x40 != 0 && feature_marks(cell) & FEATURE_INDESTRUCTIBLE != 0 {
+            if marks & 0x20 != 0 && feature_blocks(cell) && !(cleared && is_tree(cell)) || marks & 0x40 != 0 && feature_marks(cell) & FEATURE_INDESTRUCTIBLE != 0 {
                 return None;
             }
             if marks & 0x80 != 0 {
@@ -942,8 +971,26 @@ impl Def {
     }
 }
 
+/// Whether what stands on a cell is a tree that blocks the ground and that a builder can take away: it holds energy, which a
+/// wreck, a rock and a dragon's tooth do not.
+fn is_tree(cell: u32) -> bool {
+    let (word, _) = feature_word(cell);
+    let marks = feature_marks(cell);
+    marks & FEATURE_BLOCKING != 0 && marks & FEATURE_RECLAIMABLE != 0 && marks & FEATURE_INDESTRUCTIBLE == 0 && {
+        let energy = r32(address(r32(game() + L::Game::features)) + L::Feature::SIZE * word + L::Feature::energy);
+        f32::from_bits(energy) > 0.0
+    }
+}
+
+/// The same of a cell of the map.
+pub fn tree(at: Cell) -> bool {
+    let size = map_size();
+    at.x >= 0 && at.y >= 0 && at.x < size.x && at.y < size.y && is_tree(cell_at(at.x, at.y))
+}
+
 const FEATURE_VENT: u32 = 0x20;
 const FEATURE_BLOCKING: u32 = 0x40;
+const FEATURE_RECLAIMABLE: u32 = 0x80;
 const FEATURE_INDESTRUCTIBLE: u32 = 0x200;
 
 /// The feature word of a cell, or of the cell its feature is counted from, and whether it was that one's.
@@ -1066,8 +1113,12 @@ enum To {
     Special,
     /// To help build a unit, or to repair it (8).
     Help,
+    /// To guard a unit (9).
+    Guard,
     /// To reclaim a unit (12): on its way to the unit at 0 and 1, as an order to build is.
     Reclaim,
+    /// To reclaim a feature (12).
+    Clear,
     /// To build on a place (14).
     Build,
 }
@@ -1106,10 +1157,17 @@ impl Unit {
             (To::Help, Some(t)) if self.can_repair(def, flags2, t) => {
                 if t.unfinished() { pick(51, ORDER_HELP) } else { pick(61, 35) }
             }
+            (To::Guard, Some(t)) if flags2 & 0x20 != 0 && self.friendly(t) => pick(ORDER_AIR_GUARD, ORDER_GUARD),
             (To::Reclaim, Some(_)) if flags2 & 0x400 != 0 => pick(59, ORDER_RECLAIM),
+            (To::Clear, _) if !stands && !def.flies() && flags2 & 0x400 != 0 => ORDER_CLEAR,
             (To::Build, _) if !stands && r32(def.0 + L::UnitDef::ids) != 0 => pick(54, ORDER_BUILD),
             _ => 0,
         }
+    }
+
+    /// Whether a unit is the player's own or an ally's.
+    fn friendly(self, other: Unit) -> bool {
+        other.owner() == self.owner() || Player::of_slot(self.owner()).allied_with(other.owner())
     }
 
     /// The mode-3 rule.
@@ -1210,10 +1268,21 @@ pub fn order_help(builder: Unit, unfinished: Unit) -> bool {
     order(builder, To::Help, Some(unfinished), None, [0; 2])
 }
 
+/// Orders a unit to guard another, in place of what it was doing. Whether it can.
+pub fn order_guard(unit: Unit, target: Unit) -> bool {
+    order(unit, To::Guard, Some(target), None, [0; 2])
+}
+
 /// Orders a builder to reclaim a unit, in place of what it was doing: the unit is taken apart, and its ground is free
 /// when it is gone. Whether it can.
 pub fn order_reclaim(builder: Unit, target: Unit) -> bool {
     order(builder, To::Reclaim, Some(target), None, [0; 2])
+}
+
+/// Orders a builder to take away the tree on a cell, in place of what it was doing. Whether it can.
+pub fn order_clear(builder: Unit, at: Cell) -> bool {
+    let pos = [(2 * at.x + 1).wrapping_shl(19), 0, (2 * at.y + 1).wrapping_shl(19)];
+    order(builder, To::Clear, None, Some(pos), [0; 2])
 }
 
 /// Orders a mobile builder to build one of a type with its footprint's first cell at `at`, in place of what it was doing.
@@ -1292,6 +1361,8 @@ impl MetalRow {
     }
 }
 
+/// The kind of the order to reclaim a feature (`Reclaim`).
+const ORDER_CLEAR: u32 = 32;
 /// The kind of the order to reclaim a unit (`ReclaimUnit`).
 pub const ORDER_RECLAIM: u32 = 33;
 

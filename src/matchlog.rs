@@ -74,6 +74,7 @@ struct Slot {
     waving: bool,
     striking: bool,
     stuck: bool,
+    full: bool,
     wave_from: u32,
     wave_size: u16,
     wave_lost: u16,
@@ -119,6 +120,7 @@ const NO_SLOT: Slot = Slot {
     waving: false,
     striking: false,
     stuck: false,
+    full: false,
     wave_from: 0,
     wave_size: 0,
     wave_lost: 0,
@@ -650,6 +652,10 @@ pub(crate) fn turn(p: u32, s: &crate::PlayerState) {
         Line::new(Some(p), "decide").word("what", "land-split").word("why", "waves-do-not-arrive").write();
     }
     slot.stuck = army.stuck;
+    if s.plan.land_full() && !slot.full {
+        slot.full = true;
+        Line::new(Some(p), "decide").word("what", "land-full").word("why", "no-site-by-the-base").write();
+    }
     if army.attacking && !slot.waving {
         slot.waving = true;
         slot.wave = slot.wave.wrapping_add(1);

@@ -543,6 +543,30 @@ What follows from the numbers:
   Jethro less often. Nothing in the game keeps other weapons from firing at an aircraft; they seldom hit one in
   flight.
 
+### Since 2.2: when the land is full, and where there is little metal (2.3)
+
+From the log of a person's match on Ring Atoll, where the land by the bases was full from the eighth minute on and nothing stood on the
+water. Each is behind a knob.
+
+- **Full land** (`src/room.rs`). Three searches in a row without a site for a factory or an energy building (`ROOM_MISSES`) make the land
+  full. Then buildings stand 2 cells apart (`ROOM_GAP`), those that stand on water are tried first, and a builder with nothing to do
+  reclaims the trees on a site by the base, up to 40 cells of them (`ROOM_TREES`).
+- **Metal from energy** (`src/room.rs`, `src/plan.rs`). With the land full, or no deposit left and fewer than 12 extractors (`ROOM_SCARCE`),
+  up to 16 metal makers (`ROOM_MAKERS`) are built with the energy that runs them, while the store has 30% of its metal (`ROOM_SPARE`). A
+  start with no deposit builds 4 of them before its first factory, not 2, and 16 at the most, not 8 (`BARREN_FIRST`, `BARREN_MAKERS`).
+- **Help** (`src/help.rs`). A builder with nothing to do guards a factory while there is metal and energy to feed it (`HELP_GUARD`).
+- **The sea** (`src/sea.rs`). Enemy ships near home open the sea economy, and are answered with up to three towers by the dock and two of
+  the cheapest land guns that reach farther than the ships do.
+- **The commander** goes home when it has nothing to do more than 24 cells from there (`ROOM_HOME`).
+
+Tried and left out: not calling the commander home for one cheap raider. Four players with it lost to four of 2.2 on Ring Atoll, as
+one light tank then took a base apart.
+
+Measured against 2.2 in one match and the same match with the sides changed, four players each on Ring Atoll and two each on Town &
+Country, 24.5 minutes: 74,235 metal made to 66,908 and 2,863 wasted to 14,617 on Ring Atoll, with an army worth 11,545 to 9,287 at the
+end; 21,042 metal to 17,856 on Town & Country, with armies of 3,325 to 3,228. For 13 minutes on Steel Jungle it was 6,504 to 6,008, and
+on Greenhaven, which has land and deposits enough, 20,329 to 20,230. One seed on each map.
+
 ### Since 2.1: flaws seen in people's matches (2.2)
 
 Four computer players' flaws in the log of a person's match, and one wish, put right. Each is behind a knob.

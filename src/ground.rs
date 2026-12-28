@@ -179,7 +179,7 @@ fn spoken_for(at: Cell, size: Cell, player: Player, memory: &Memory, now: u32) -
     };
     // An ally's factory needs its way out too.
     let allied = |p: &Player| p.slot() != player.slot() && p.live() && player.allied_with(p.slot());
-    player.units().any(building) || (0..10).map(Player::of_slot).filter(allied).flat_map(Player::units).any(building) || memory.fresh(now).any(|s| over((s.at, s.size))) || held().iter().any(|&ground| over(ground))
+    player.units().any(building) || (0..10).map(Player::of_slot).filter(allied).flat_map(Player::units).any(building) || memory.fresh(now).any(|s| over((s.at, s.size))) || held().any(over)
 }
 
 /// The metal under a tooth at `at` where one can be built there: none where the build test says no, or where a feature
