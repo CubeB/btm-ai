@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes into a mod folder's mod.json what follows from its module: its digest, and the imports it has.
+"""Writes into a mod folder's mod.json what follows from its files: their digests, and the imports its module has.
 
     python3 pack.py FOLDER     build.sh runs it; the manifest is mod/mod.json, and another folder gets a copy
 """
@@ -84,10 +84,17 @@ def main():
     manifest = folder / "mod.json"
     text = (HERE / "mod" / "mod.json").read_text(encoding="utf-8")
     module = (folder / MODULE).read_bytes()
-    text, digests = re.subn(r'"digest": "[0-9a-f]*"', f'"digest": "{hashlib.sha256(module).hexdigest()}"', text)
+    files = 0
+
+    def digest(found):
+        nonlocal files
+        files += 1
+        return f'{found[1]}, "digest": "{hashlib.sha256((folder / found[2]).read_bytes()).hexdigest()}"'
+
+    text = re.sub(r'("name": "([^"]*)"), "digest": "[0-9a-f]*"', digest, text)
     text, lists = re.subn(r'"imports": \[[^\]]*\]', '"imports": ' + json.dumps(imports(module)), text)
-    if (digests, lists) != (1, 1):
-        sys.exit("mod.json has no single digest and list of imports")
+    if files != len(json.loads(text)["parts"]) or lists != 1:
+        sys.exit("mod.json has no digest for every part, or no single list of imports")
     if data_size(module) > DATA:
         sys.exit(f"the module's data takes {data_size(module)} bytes of the {DATA} it may")
     json.loads(text)

@@ -388,7 +388,7 @@ const ORDER_MOVE: u32 = 26;
 const ORDER_TRIED_AGAIN: u32 = 0x80_0000;
 const UNIT_KILL_PENDING: u32 = 1 << 14;
 
-/// The hats of the mod Darstedly Dan, by their types (0: that mod is not in the match). They are units that its scripts put on a
+/// The hats of the mod Dastardly Dan, by their types (0: that mod is not in the match). They are units that its scripts put on a
 /// commander and fly round it, so nothing here is to see one: not as an aircraft of the enemy's that wants anti-air, nor as a
 /// target.
 static mut HATS: [u32; 2] = [0; 2];
