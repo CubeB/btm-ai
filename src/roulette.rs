@@ -153,11 +153,12 @@ pub const KINDS: usize = LABS * LIST;
 /// and slots for.
 #[derive(Clone, Copy)]
 struct Match {
-    strange: bool,
-    spent: [u16; 10],
+    /// Not 0: it is. A whole word, so that the kept state has no padding.
+    strange: u32,
+    spent: [u32; 10],
 }
 
-const FRESH: Match = Match { strange: false, spent: [0; 10] };
+const FRESH: Match = Match { strange: 0, spent: [0; 10] };
 static mut MATCH: Match = FRESH;
 /// Where the roulette's store is in this call, 0 without it.
 static mut AT: u32 = 0;
@@ -172,7 +173,7 @@ pub fn kept() -> crate::keep::Kept {
 
 fn give_up() {
     // SAFETY: the module runs on one thread.
-    unsafe { MATCH.strange = true }
+    unsafe { MATCH.strange = 1 }
 }
 
 fn at() -> u32 {
@@ -208,7 +209,7 @@ pub fn forget() {
 /// Whether the roulette is in the match and this file can play it.
 pub fn on() -> bool {
     // SAFETY: the module runs on one thread.
-    at() != 0 && unsafe { !MATCH.strange }
+    at() != 0 && unsafe { MATCH.strange == 0 }
 }
 
 fn word(at: u32) -> u32 {
@@ -675,7 +676,7 @@ pub fn pass(player: Player, constructors: u32, world: &World) -> Told {
             // SAFETY: the module runs on one thread.
             unsafe {
                 let spent = &mut MATCH.spent[player.slot() as usize % 10];
-                *spent = spent.saturating_add(metal as u16);
+                *spent = spent.saturating_add(metal as u32);
             }
             told.0[lab.0] = Some(factory);
         }
