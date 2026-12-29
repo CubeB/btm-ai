@@ -326,6 +326,11 @@ impl Player {
         ru16(self.0 + L::Player::kills) + ru16(self.0 + L::Player::losses)
     }
 
+    /// The units the player has killed.
+    pub fn kills(self) -> u32 {
+        ru16(self.0 + L::Player::kills)
+    }
+
     /// Whether the player counts the player of a slot as an ally.
     pub fn allied_with(self, slot: u32) -> bool {
         r8(self.0 + L::Player::allied + slot) != 0
@@ -632,8 +637,16 @@ impl Order {
         ((self.0 as usize) < ORDERS).then(|| TABLE.get(self.0 as usize))
     }
 
+    /// Its kind. A builder that flies has kinds of its own for its work (`VTOL_HelpBuild` and the like), which count as the
+    /// ones of a builder on the ground.
     pub fn kind(self) -> u32 {
-        self.given().map_or_else(|| r8(self.0 + L::Order::kind), |g| g.kind)
+        match self.given().map_or_else(|| r8(self.0 + L::Order::kind), |g| g.kind) {
+            51 => ORDER_HELP,
+            54 => ORDER_BUILD,
+            58 => ORDER_CLEAR,
+            59 => ORDER_RECLAIM,
+            kind => kind,
+        }
     }
 
     fn marks(self) -> u32 {
@@ -1159,7 +1172,7 @@ impl Unit {
             }
             (To::Guard, Some(t)) if flags2 & 0x20 != 0 && self.friendly(t) => pick(ORDER_AIR_GUARD, ORDER_GUARD),
             (To::Reclaim, Some(_)) if flags2 & 0x400 != 0 => pick(59, ORDER_RECLAIM),
-            (To::Clear, _) if !stands && !def.flies() && flags2 & 0x400 != 0 => ORDER_CLEAR,
+            (To::Clear, _) if !stands && flags2 & 0x400 != 0 => pick(58, ORDER_CLEAR),
             (To::Build, _) if !stands && r32(def.0 + L::UnitDef::ids) != 0 => pick(54, ORDER_BUILD),
             _ => 0,
         }

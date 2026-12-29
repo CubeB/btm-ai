@@ -58,6 +58,12 @@ pub const ON: bool = SEA > 0;
 const FIRST: bool = knob!("SEA_FIRST", 1) != 0.0;
 /// The construction ships a player keeps while a deposit of its sea is free.
 const BUILDERS: u32 = knob!("SEA_BUILDERS", 1) as u32;
+/// And of one on an island, once so much metal a second comes in: the sea is where its extractors are.
+const BUILDERS_ISLE: u32 = knob!("SEA_BUILDERS_ISLE", 2) as u32;
+const ISLE_INCOME: f32 = knob!("SEA_ISLE_INCOME", 6);
+/// The metal a second from which a construction ship builds the shipyard with the greatest ships (0: it does not). Of four players
+/// on the islands of a match the one that had battleships did three times the damage of the others.
+const GREAT: f32 = knob!("SEA_GREAT", 10);
 /// The ships that leave together; once they have left, each ship made follows. One: a ship goes as it is made. A
 /// shipyard takes two to five minutes over a destroyer, and nothing an enemy has at the sea in that time outranges
 /// one; held back for a second it stood by while bombers took the shipyard that was to make it.
@@ -76,6 +82,8 @@ const BUILDERS_FULL: u32 = knob!("SEA_BUILDERS_FULL", 2) as u32;
 /// Whether the debug words show the sea arm (`trace`).
 const TRACE: bool = knob!("SEA_TRACE", 0) != 0.0;
 
+/// How far from home a builder that flies builds an extractor on land that is not its own, in cells.
+const FLY_OUT: i32 = knob!("SEA_FLY_OUT", 96) as i32;
 /// How far from the base a dock is looked for, in cells, and the cells from one place looked at to the next.
 const DOCK_REACH: i32 = knob!("SEA_DOCK", 64) as i32;
 const DOCK_PITCH: i32 = 4;
@@ -132,6 +140,8 @@ pub struct Memory {
     tries: u8,
     /// The land has been found split by water.
     split: bool,
+    /// An enemy may walk to the player's base, as it was in the first `SETTLED` ticks.
+    by_land: bool,
     /// Ships from the dock reach the enemy.
     route: bool,
     /// An enemy ship has been near the base.
@@ -161,6 +171,7 @@ pub struct Memory {
 pub const NO_MEMORY: Memory = Memory {
     tries: 0,
     split: false,
+    by_land: false,
     route: false,
     ships: false,
     attacking: false,
@@ -197,6 +208,7 @@ struct Seen {
     economy: bool,
     navy: bool,
     split: bool,
+    by_land: bool,
     /// The land by the base is full (`room.rs`): what can stand on the water is built there first.
     full: bool,
     /// How far the gun of the shipyard's best ship fires, in cells.
@@ -226,6 +238,7 @@ const NO_SEEN: Seen = Seen {
     economy: false,
     navy: false,
     split: false,
+    by_land: false,
     full: false,
     reach: 0,
     dock: NOWHERE,
@@ -499,6 +512,9 @@ pub fn look(slot: u32, memory: &mut Memory, world: &World, stuck: bool, full: bo
     let on_land = |unit: Unit| sight::known(slot, unit).is_none_or(|k| !k.def.needs_water());
     let apart = world.split && !stuck && world.target.is_none_or(on_land);
     memory.split |= apart;
+    if now < SETTLED {
+        memory.by_land = sight::by_land(slot, world.home);
+    }
     // Where the land is joined nothing is done, and nothing looked for, until the land is full or an enemy ship comes.
     memory.ships |= sight::enemy(slot).any(|k| is_ship(k.def) && !k.unfinished && k.fresh() && distance(k.cell, world.home) <= DEFEND);
     let economy = memory.split || SEA >= 2 || full || memory.ships;
@@ -552,6 +568,7 @@ pub fn look(slot: u32, memory: &mut Memory, world: &World, stuck: bool, full: bo
         economy,
         navy: economy && memory.route,
         split: memory.split,
+        by_land: memory.by_land,
         full,
         reach: memory.reach as i32,
         dock,
@@ -604,6 +621,54 @@ pub fn yard_wanted() -> bool {
     ON && s.navy && s.yards == 0 && if s.split { FIRST || s.factories > 0 } else { s.factories > 0 && (s.threat || SEA >= 2) }
 }
 
+/// What the player's land is to be is settled after eight minutes, before anything is built that stands or falls with it.
+const SETTLED: u32 = 14400;
+
+/// Whether the player's land is parted from all its enemies' by water, and it builds on that. (`split` is about the one its army goes
+/// for: on AA NUG Squeeze a player in the middle has enemies beside it on foot, and others on the islands.)
+pub fn isle() -> bool {
+    let s = seen();
+    ON && s.economy && s.split && !s.by_land
+}
+
+/// Whether such a player has its shipyard, which its commander builds wherever the dock is.
+pub fn docked() -> bool {
+    isle() && seen().yards > 0
+}
+
+/// Whether a builder can get to a place to work there, as far as the land and the sea say: a ship to one in its sea, an aircraft
+/// anywhere, any other to where it can walk.
+pub fn gets_to(builder: Unit, at: Cell) -> bool {
+    let def = builder.def();
+    if def.flies() {
+        true
+    } else if afloat(def) {
+        sea_at(at) != 0 && sea_at(at) == sea_at(builder.cell())
+    } else {
+        terrain::joined(builder.cell(), at)
+    }
+}
+
+/// The shipyard with the greatest ships, for a construction ship to build by the dock (`GREAT`): one for a player that has a
+/// navy and a shipyard and is parted from its enemy by the sea.
+pub fn great_yard(builder: Unit, player: Player) -> Option<(u32, Cell)> {
+    let s = seen();
+    if GREAT <= 0.0 || !isle() || !s.navy || s.yards == 0 || !afloat(builder.def()) || player.metal_income() < GREAT || player.metal() < RICH * player.metal_capacity() {
+        return None;
+    }
+    let greatest = |yard: Def| yard.builds().map(Def::of_kind).filter(|&d| is_ship(d)).map(|d| d.metal_cost()).fold(0.0, f32::max);
+    let mut best = greatest(Def::of_kind(s.yard));
+    let mut pick = None;
+    for kind in builder.def().builds().filter(|&k| is_yard(Def::of_kind(k))) {
+        if greatest(Def::of_kind(kind)) > best {
+            (best, pick) = (greatest(Def::of_kind(kind)), Some(kind));
+        }
+    }
+    let kind = pick?;
+    let there = |u: Unit| u.kind() == kind || u.order().is_some_and(|o| u.def().mobile() && o.kind() == game::ORDER_BUILD && o.build_kind() == kind);
+    (!player.units().any(there)).then_some((kind, s.dock))
+}
+
 /// Whether a type is looked at before those on land: the land is full, and this one stands on the water.
 pub fn first(def: Def) -> bool {
     ON && seen().full && def.needs_water()
@@ -627,9 +692,9 @@ pub fn rate_yard(def: Def) -> Option<f32> {
     (yard_wanted() && is_yard(def)).then(|| 3_000_000.0 - def.metal_cost())
 }
 
-/// Whether a builder can build a type where it has to stand: a type on water takes a builder that can go as deep.
+/// Whether a builder can build a type where it has to stand: a type on water takes a builder that can go as deep, or flies.
 fn wades(builder: Def, def: Def) -> bool {
-    builder.max_water_depth() >= def.min_water_depth()
+    builder.flies() || builder.max_water_depth() >= def.min_water_depth()
 }
 
 /// Whether a type fits a want of a builder, where the sea has a say; None where the plan's own test stands. What is
@@ -692,6 +757,10 @@ pub fn deposit(def: Def, builder: Unit, at: Cell) -> Option<bool> {
         let mine = if s.economy { sea_at(at) == s.sea } else { s.barren && distance(at, s.home) <= WADE };
         return Some(mine && !(builder.def().is_commander() && distance(at, s.home) > WADE));
     }
+    // One that flies goes to its own island, and to others near it.
+    if builder.def().flies() && isle() {
+        return Some(terrain::joined(s.home, at) || distance(at, s.home) <= FLY_OUT);
+    }
     let from = builder.cell();
     (s.economy && !terrain::joined(from, from)).then(|| terrain::joined(s.home, at))
 }
@@ -710,7 +779,8 @@ pub fn produce(factory: Unit, player: Player) -> Option<Option<Offer>> {
         return None;
     }
     let s = seen();
-    if s.economy && s.builders < if s.full { BUILDERS_FULL.max(BUILDERS) } else { BUILDERS } {
+    let isle = s.split && player.metal_income() >= ISLE_INCOME;
+    if s.economy && s.builders < BUILDERS.max(if s.full { BUILDERS_FULL } else { 0 }).max(if isle { BUILDERS_ISLE } else { 0 }) {
         if let Some(ship) = best_of(factory, |d| is_constructor(d) && d.needs_water(), |_, d| -d.metal_cost()) {
             // The cheapest extractor the construction ship builds, and whether there is a deposit for it.
             let mut extractor: Option<Def> = None;

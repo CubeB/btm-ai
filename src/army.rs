@@ -26,6 +26,12 @@ pub(crate) const WAVE_LEAST: u32 = crate::knob::knob!("WAVE_LEAST", 3) as u32;
 const WAVE_GROWS: u32 = crate::knob::knob!("WAVE_GROWS", 4) as u32;
 const WAVE_GROWN: u32 = crate::knob::knob!("WAVE_GROWN", 8) as u32;
 
+/// Where the bombers are the wave, each wave that was lost for little makes the next so many units larger, up to so many
+/// times, and it then goes for a building with fewer anti-air weapons round it (`sight::softest`). Nine waves of six to
+/// eight went for the same shipyard in one match, and lost 6,300 metal for 255.
+const LEARNS: u32 = crate::knob::knob!("WAVE_LEARNS", 5) as u32;
+const LEARNT: u8 = 3;
+
 /// So much more for every so many ticks of the match, to `most`.
 fn growth(now: u32, minutes: u32, most: u32) -> u32 {
     now.checked_div(1800 * minutes).unwrap_or(0).min(most)
@@ -116,6 +122,9 @@ pub struct Memory {
     peak: u32,
     /// The last wave came home: the next leaves when enough units stand at the rally point, not when enough live.
     regroup: bool,
+    /// How many waves in a row were lost for little (`LEARNS`), and what the player had killed when the last one left.
+    failed: u8,
+    killed: u16,
 }
 
 pub const NO_MEMORY: Memory = Memory {
@@ -137,6 +146,8 @@ pub const NO_MEMORY: Memory = Memory {
     left_at: 0,
     peak: 0,
     regroup: false,
+    failed: 0,
+    killed: 0,
 };
 
 impl Memory {
@@ -148,6 +159,11 @@ impl Memory {
     /// Whether the player's ground units have been found unable to reach the enemy.
     pub fn stuck(&self) -> bool {
         self.stuck
+    }
+
+    /// How many waves in a row were lost for little.
+    pub fn failed(&self) -> u8 {
+        self.failed
     }
 
     fn join(&mut self, unit: Unit) {
@@ -448,9 +464,10 @@ fn safe_target(me: Player, slot: u32, home: Cell) -> Option<Unit> {
 }
 
 /// Looks at the enemy of a player whose base is at `home`. `stuck`: its waves on the ground have been found not to arrive.
-pub fn look(slot: u32, home: Cell, stuck: bool) -> World {
+/// `failed`: so many of its last waves were lost for little.
+pub fn look(slot: u32, home: Cell, stuck: bool, failed: u8) -> World {
     if fog() {
-        return sight::look(slot, home, stuck);
+        return sight::look(slot, home, stuck, failed);
     }
     let me = Player::of_slot(slot);
     // Where the player's buildings stand, for an enemy that comes near one of them far from the base.
@@ -739,7 +756,14 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             if called {
                 home = Some(*memory);
             }
-            *memory = Memory { since: now, stuck: memory.stuck, gave_up_at: memory.gave_up_at, regroup: called, ..NO_MEMORY };
+            // A wave that killed half as many as it was has done well.
+            let well = 2 * (me.kills() as u16).wrapping_sub(memory.killed) as u32 >= memory.peak;
+            let failed = match world.split && LEARNS > 0 {
+                true if well => memory.failed.saturating_sub(1),
+                true => (memory.failed + 1).min(LEARNT),
+                false => 0,
+            };
+            *memory = Memory { since: now, stuck: memory.stuck, gave_up_at: memory.gave_up_at, regroup: called, failed, ..NO_MEMORY };
         } else {
             // By count (`JOIN_ANY`): the units at home that fight an intruder never stand at the rally point.
             joining = if JOIN_ANY { all - wave >= BATCH } else { waiting >= BATCH };
@@ -750,8 +774,9 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     let ready = if memory.regroup { waiting } else { all };
     // While the player changes to the second tier a smaller wave leaves sooner, so that the enemy is not left alone.
     let patience = if crate::plan::changing() { PATIENCE / 2 } else { PATIENCE };
-    let size = WAVE_SIZE + growth(now, WAVE_GROWS, WAVE_GROWN);
-    let smallest = WAVE_LEAST + growth(now, 2 * WAVE_GROWS, WAVE_GROWN / 2);
+    let learnt = LEARNS * memory.failed as u32;
+    let size = WAVE_SIZE + growth(now, WAVE_GROWS, WAVE_GROWN) + learnt;
+    let smallest = WAVE_LEAST + growth(now, 2 * WAVE_GROWS, WAVE_GROWN / 2) + learnt;
     if !memory.attacking && !ended && !losing && (ready >= size || (ready >= smallest && now.wrapping_sub(memory.since) >= patience)) {
         memory.attacking = true;
         memory.regroup = false;
@@ -759,6 +784,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
         memory.fought_at = now;
         memory.nearest = i32::MAX;
         memory.left_at = now;
+        memory.killed = me.kills() as u16;
         memory.gather_at = now;
         joining = true;
     }

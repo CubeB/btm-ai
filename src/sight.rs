@@ -641,6 +641,13 @@ pub fn commanders(slot: u32) -> impl Iterator<Item = (Def, [i32; 2], bool)> {
     records.into_iter().flatten().chain(guessed.into_iter().flatten())
 }
 
+/// Whether an enemy may walk to a place: from a start position that may be one's and was not seen empty, or from a building known.
+pub fn by_land(slot: u32, home: Cell) -> bool {
+    let empty = memory().empty[slot as usize % 10] | memory().ours[slot as usize % 10];
+    game::start_positions().take(32).enumerate().any(|(i, at)| empty & (1 << i) == 0 && terrain::joined(home, at))
+        || enemies(slot).filter_map(|other| base(slot, other)).any(|at| terrain::joined(home, at))
+}
+
 /// Where the army takes the enemy to be: the nearest base it knows of, and with none the start position farthest from
 /// its own base that it has not seen empty (all of them again when every one has been).
 fn scout_point(slot: u32, home: Cell) -> Option<Cell> {
@@ -735,10 +742,33 @@ fn guard(slot: u32, at: Cell, now: u32) -> f32 {
         .sum()
 }
 
+/// How far an anti-air weapon guards what stands round it, in cells, and how many cells of way one is worth to a wave of
+/// bombers for each wave that was lost. An anti-air unit counts for five minutes where it was last seen.
+const SOFT_REACH: i32 = 40;
+const SOFT_WAY: i32 = 12;
+const SOFT_FOR: u32 = 9000;
+const SOFT_GUNS: usize = 48;
+
+/// The building for a wave of bombers after so many that were lost for little: a near one with few anti-air weapons round it.
+fn softest(slot: u32, home: Cell, now: u32, failed: u8) -> Option<Contact> {
+    let mut guns = [(0i16, 0i16); SOFT_GUNS];
+    let mut count = 0;
+    let fires = |c: &Contact| c.flags & (UNFINISHED | BLIP) == 0 && (c.flags & MOBILE == 0 || now.wrapping_sub(c.seen) <= SOFT_FOR) && Def::of_kind(c.kind as u32).anti_air().is_some();
+    for (gun, c) in guns.iter_mut().zip(contacts(slot).filter(fires)) {
+        *gun = (c.x, c.y);
+        count += 1;
+    }
+    let cost = |c: &Contact| {
+        let near = guns[..count].iter().filter(|g| distance(Cell { x: g.0 as i32, y: g.1 as i32 }, c.cell()) <= SOFT_REACH).count() as i32;
+        distance(c.cell(), home) + SOFT_WAY * failed as i32 * near
+    };
+    contacts(slot).filter(|c| c.flags & MOBILE == 0 && Unit::at_number(c.number as u32).is_some_and(|u| !u.submerged())).min_by_key(cost)
+}
+
 /// `army::look` from the memory: the enemy as the player has seen it. A target that moves is followed by the orders
 /// given against it (an order names the unit, not a place), but is chosen by where it was last seen, and only while
 /// that is not long ago.
-pub fn look(slot: u32, home: Cell, stuck: bool) -> World {
+pub fn look(slot: u32, home: Cell, stuck: bool, failed: u8) -> World {
     let now = game::ticks();
     let me = Player::of_slot(slot);
     // Where the player's buildings stand, for an enemy that comes near one of them far from the base (`DEFEND_ALL`).
@@ -838,6 +868,9 @@ pub fn look(slot: u32, home: Cell, stuck: bool) -> World {
                 chosen = Some((0, clear));
             }
         }
+    }
+    if failed > 0 && army::seaborne() {
+        chosen = softest(slot, home, now, failed).map(|soft| (0, soft)).or(chosen);
     }
     let unit = |best: Option<(i32, Contact)>| best.and_then(|(_, c)| Unit::at_number(c.number as u32));
     let place = |best: Option<(i32, Contact)>| best.map(|(_, c)| c.cell());

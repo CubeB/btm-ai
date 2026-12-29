@@ -543,6 +543,32 @@ What follows from the numbers:
   Jethro less often. Nothing in the game keeps other weapons from firing at an aircraft; they seldom hit one in
   flight.
 
+### Since 2.3: on islands (2.4)
+
+From the log of a person's match on AA NUG Squeeze, where four of these players sat on an island each: for an hour each had a commander and
+one construction ship to build with, they lost a third of their metal to full stores, only one had the second tier, and one sent its
+bombers at the same shipyard nine times. Each is behind a knob. A player counts as on an island (`sea::isle`) when water parts it from
+all its enemies: `split` is about the one its army goes for.
+
+- **Builders** (`src/plan.rs`, `src/sea.rs`). The aircraft plant makes up to 4 constructors, one more for every 5 extractors (`FLYING`,
+  `FLYING_PER`), and with 6 metal a second there are two construction ships (`SEA_BUILDERS_ISLE`). Orders of a unit that flies have kinds of
+  their own, which `Order::kind` now takes for the ones on the ground.
+- **The opening** has 5 extractors before the first factory (`ISLE_EXTRACTORS`): nobody comes on foot.
+- **The second tier** (`src/tier.rs`) comes by a constructor that flies and asks for no army; a construction ship builds the shipyard with the
+  greatest ships from 10 metal a second on (`SEA_GREAT`).
+- **Bombers** (`src/army.rs`, `src/sight.rs`). A wave that failed makes the next 5 larger, up to three times (`WAVE_LEARNS`, `LEARNT`), and it
+  goes for the building with the fewest anti-air weapons round it.
+- **The commander** (`src/plan.rs`, `src/caution.rs`) leaves the reach of ships and aircraft that would kill it within 900 ticks (`BESIEGED`), and
+  stays within 32 cells of home once two others build (`ISLE_ROAM`).
+- **Wrecks** (`src/scrap.rs`). Construction ships and aircraft take them too, the sunken ones as well.
+- **A lone extractor is no base** (`src/caution.rs`, `CAUTION_BASE`), on any map. One enemy extractor 22 cells from its start kept a commander from
+  every site on that side.
+
+Measured on AA NUG Squeeze, four players on the islands against four in the middle, on one seed: at 14 minutes the four on the islands had made
+24,732 metal, and with 2.3 in all seats 8,895. In two matches of 50 minutes against four
+of 2.3 in the middle they won one after 37.7 minutes, and the other was open at the end. On Ring Atoll and Town & Country, four players
+each and the same matches with the seats changed, it plays as 2.3 does, to within 5 per cent.
+
 ### Since 2.2: when the land is full, and where there is little metal (2.3)
 
 From the log of a person's match on Ring Atoll, where the land by the bases was full from the eighth minute on and nothing stood on the

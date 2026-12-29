@@ -218,7 +218,7 @@ pub fn advanced(def: Def) -> bool {
     ON && def.mobile() && extractor_of(def).is_some_and(|(_, rate)| rate > seen().base)
 }
 
-/// The advanced constructor a building makes: the cheapest that does not fly.
+/// The advanced constructor a building makes: the cheapest that does not fly, or on an island the cheapest that does.
 fn makes_advanced(def: Def) -> Option<u32> {
     if def.mobile() {
         return None;
@@ -226,7 +226,7 @@ fn makes_advanced(def: Def) -> Option<u32> {
     let mut best: Option<(u32, f32)> = None;
     for kind in def.builds() {
         let made = Def::of_kind(kind);
-        if !made.flies() && advanced(made) && best.is_none_or(|(_, cost)| made.metal_cost() < cost) {
+        if made.flies() == super::sea::isle() && advanced(made) && best.is_none_or(|(_, cost)| made.metal_cost() < cost) {
             best = Some((kind, made.metal_cost()));
         }
     }
@@ -354,7 +354,8 @@ fn ready(memory: &super::Memory, c: &Census, world: &World, now: u32) -> bool {
     let plenty = (c.extractors >= EXTRACTORS || no_deposit) && memory.tier.income >= income;
     let stalled = STALL_TICKS > 0 && now >= STALL_AFTER && now.wrapping_sub(memory.tier.peak_at) >= STALL_TICKS;
     let stalled = stalled && (c.extractors >= STALL_EXTRACTORS || no_deposit) && memory.tier.income >= STALL_INCOME;
-    let running = (plenty || stalled) && c.factories > 0 && c.fighters >= FIGHTERS;
+    // On an island the fighting units are ships and bombers, which come and go.
+    let running = (plenty || stalled) && c.factories > 0 && (c.fighters >= FIGHTERS || super::sea::isle());
     running && seen().calm && world.chance >= AHEAD
 }
 
@@ -602,7 +603,10 @@ fn work(builder: Unit, player: Player, memory: &mut super::Memory, c: &Census, w
         }
     }
     // Flak against heavy aircraft comes before what only grows the economy, enemy about or not.
-    if let Some((kind, around)) = crate::air::flak(builder, world) {
+    // (On an island the two take turns: metal is what is short there, and a flak tower takes minutes.)
+    let mine = |test: &dyn Fn(Unit) -> bool| player.units().filter(|&u| !u.def().mobile() && test(u)).count();
+    let turn = |flak: u32| !super::sea::isle() || mine(&|u| u.kind() == flak) <= mine(&|u| u.def().extraction() >= rate);
+    if let Some((kind, around)) = crate::air::flak(builder, world).filter(|&(kind, _)| turn(kind)) {
         if let Some(at) = super::base_site(Def::of_kind(kind), around, builder, player, memory, now) {
             order(builder, kind, at, Want::Tower, memory, now);
             return 0.0;

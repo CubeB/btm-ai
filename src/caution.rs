@@ -24,8 +24,17 @@ const KEEP_OFF: i32 = knob!("KEEP_OFF", 32) as i32;
 const BEYOND: i32 = 6;
 /// The cells from its start that the commander goes at the most.
 const ROAM: i32 = knob!("ROAM", 128) as i32;
+/// An enemy building that has no weapon and is no factory keeps it off only where so many buildings stand, within so many cells of
+/// it: a lone extractor is no base. (One 22 cells from its start had a commander stand idle at home for 45 seconds, in the opening,
+/// for every site on that side was refused it.)
+const BASE_LEAST: usize = knob!("CAUTION_BASE", 3) as usize;
+const BASE_WIDE: i32 = 14;
 /// Within this many cells of its start no enemy building keeps the commander off.
 const AT_HOME: i32 = knob!("AT_HOME", 20) as i32;
+/// And on an island at the most so many, once so many other builders do the work farther out: what comes there by sea and by
+/// air outranges it.
+const ISLE_ROAM: i32 = knob!("ISLE_ROAM", 32) as i32;
+const ISLE_BUILDERS: usize = 2;
 /// The two halves apart: what the plan is refused as it chooses (`CAUTION_PLAN`), and the look at the orders at the end
 /// of a turn (`CAUTION_PASS`).
 const PLAN: bool = knob!("CAUTION_PLAN", 1) != 0.0;
@@ -86,6 +95,13 @@ pub fn allowed(commander: Unit, to: Cell) -> bool {
     !PLAN || open(commander, to)
 }
 
+/// Whether an enemy building stands for nothing but itself (`BASE_LEAST`).
+fn lone(slot: u32, known: &sight::Known) -> bool {
+    !known.def.armed()
+        && !known.def.is_builder()
+        && sight::enemy(slot).filter(|k| !k.def.mobile() && span(k.cell, known.cell) <= BASE_WIDE).take(BASE_LEAST).count() < BASE_LEAST
+}
+
 /// `allowed`, whatever `CAUTION_PLAN` says.
 fn open(commander: Unit, to: Cell) -> bool {
     let home = home();
@@ -93,7 +109,8 @@ fn open(commander: Unit, to: Cell) -> bool {
         return true;
     }
     let (slot, at, far) = (commander.owner(), commander.cell(), span(to, home));
-    if far > ROAM {
+    let others = || Player::of_slot(slot).units().filter(|u| crate::plan::is_constructor(u.def()) && !u.def().is_commander() && !u.unfinished());
+    if far > ROAM || (far > ISLE_ROAM && crate::plan::sea::docked() && others().count() >= ISLE_BUILDERS) {
         return false;
     }
     let blast = commander.def().death_blast() / 2;
@@ -109,12 +126,15 @@ fn open(commander: Unit, to: Cell) -> bool {
                 continue;
             }
             if far > AT_HOME && span(to, known.cell) < far {
+                if lone(slot, &known) {
+                    continue;
+                }
                 return false;
             }
             KEEP_OFF.max(if known.def.armed() { known.def.steady_range() / 16 + BEYOND } else { 0 })
         };
         // What is nearer than that already, the way must lead no nearer to.
-        if nearest(at, to, known.cell) < keep.min(span(at, known.cell) - 1) {
+        if nearest(at, to, known.cell) < keep.min(span(at, known.cell) - 1) && (known.def.is_commander() || !lone(slot, &known)) {
             return false;
         }
     }
@@ -126,7 +146,7 @@ fn open(commander: Unit, to: Cell) -> bool {
 fn inside(commander: Unit) -> bool {
     let (at, home) = (commander.cell(), home());
     span(at, home) > AT_HOME
-        && (sight::enemy(commander.owner()).any(|k| !k.def.mobile() && span(at, k.cell) < KEEP_OFF.max(if k.def.armed() { k.def.steady_range() / 16 + BEYOND } else { 0 }))
+        && (sight::enemy(commander.owner()).any(|k| !k.def.mobile() && span(at, k.cell) < KEEP_OFF.max(if k.def.armed() { k.def.steady_range() / 16 + BEYOND } else { 0 }) && !lone(commander.owner(), &k))
             || unlooked(commander.owner()).any(|start| span(at, start) < KEEP_OFF))
 }
 

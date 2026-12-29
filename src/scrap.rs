@@ -15,6 +15,8 @@
 //! Trees hold energy in the same way (250 for some five seconds). Cutting them with the energy store empty was tried: on Ring Atoll the
 //! builders did that in place of extractors, and AI Plus made 9% less metal than with no such rule at all.
 //!
+//! A construction ship takes the wrecks of ships in its sea, and a builder that flies takes what it finds anywhere.
+//!
 //! Only what stands near home or was seen counts, and nothing by an armed enemy that it knows of.
 
 use super::*;
@@ -105,7 +107,7 @@ fn others(builder: Unit, player: Player) -> impl Iterator<Item = Cell> {
 fn to_be_had(builder: Unit, player: Player, home: Cell, at: Cell) -> bool {
     let slot = builder.owner();
     !others(builder, player).any(|o| o == at)
-        && terrain::joined(builder.cell(), at)
+        && sea::gets_to(builder, at)
         && (distance(at, home) <= NEAR || sight::seen(slot, at))
         && !sight::enemy(slot).any(|k| k.def.firepower() > 0.0 && distance(k.cell, at) <= DANGER)
 }
@@ -126,7 +128,7 @@ pub fn clear(builder: Unit, player: Player, home: Cell, open: impl Fn(Cell) -> b
 pub fn take(builder: Unit, player: Player, home: Cell, open: impl Fn(Cell) -> bool) -> bool {
     let from = builder.cell();
     let held = player.metal_capacity();
-    if !ON || sea::afloat(builder.def()) {
+    if !ON {
         return false;
     }
     // What the others are at, and what of it the store will have to hold.

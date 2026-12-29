@@ -10,6 +10,10 @@ game's own and those of other mods.
   sooner if it is ahead. Raiders with nothing to attack join the army.
 - Its waves grow as the match goes on.
 - It takes houses, cars and wrecks apart for their metal, and lives on that where there are few deposits.
+- On an island its aircraft plant makes builders too. With a second construction ship they claim the deposits across the water, and
+  take it to the second tier.
+- After a bomber attack that failed the next is larger, and goes for what the least anti-air guards.
+- Its commander keeps out of the reach of battleships and gunships.
 - Units that go to look for your base go together, and its raiders in twos or more: they no longer come to your towers one by one.
 - Units that wait for a wave stand guard at its far extractors, and a closed row of dragon's teeth goes up right in front of its gun
   towers when it has metal and energy to spare. A deposit it keeps losing is left alone for a while.

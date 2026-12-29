@@ -133,7 +133,7 @@ fn pass(player: u32, s: &mut PlayerState) {
     if level::fog() {
         sight::update(player, now);
     }
-    let world = army::look(player, home, s.army.stuck());
+    let world = army::look(player, home, s.army.stuck(), s.army.failed());
     caution::begin(world.home);
     air::look(player, &mut s.air, &world);
     plan::sea::look(player, &mut s.sea, &world, s.army.stuck(), s.plan.land_full(), now);
