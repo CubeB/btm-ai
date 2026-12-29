@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "name": "Raiders",
+  "version": "1.0",
+  "description": "A test opponent for quick.py: a third player that builds nothing and sends packs of Flashes at the extractors of players 0 and 1, as people do. It is no part of the mod.",
+  "requires": {"hooks": 1, "lua": 1},
+  "parts": [{"kind": "lua", "name": "raiders.lua"}],
+  "sends": [197, 288, 295, 395],
+  "hooks": [{"hook": "GameFrame", "part": "raiders.lua"}, {"hook": "UnitDestroyed", "part": "raiders.lua"}],
+  "settings": [
+    {"name": "player", "type": "int", "default": 2, "min": 0, "max": 9},
+    {"name": "start", "type": "int", "default": 12600, "min": 1, "max": 1000000},
+    {"name": "every", "type": "int", "default": 2700, "min": 150, "max": 1000000},
+    {"name": "size", "type": "int", "default": 3, "min": 1, "max": 20},
+    {"name": "grows", "type": "int", "default": 3600, "min": 150, "max": 1000000},
+    {"name": "most", "type": "int", "default": 10, "min": 1, "max": 40}
+  ]
+}

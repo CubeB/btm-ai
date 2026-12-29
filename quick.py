@@ -5,14 +5,15 @@
                                       each with knobs if wanted: .+OPENING_ENERGY=4,ENERGY_LEAD=2
     options: --maps "A;B" --ticks N --jobs N --level L --seeds 1,2 --keep NAME
 
-Each map is played head to head, NEW in both seats and as ARM and CORE. Both are built with DEBUG (the stack) and
-LOG_ALL (the match log, in the builds that have it); the referee and the meter count the rest. A difference marked `~`
+Each map is played head to head, NEW in both seats and as ARM and CORE. Both are built with
+LOG_ALL (the match log, in the builds that have it), and without DEBUG, whose data has no room; the referee and the meter count the rest. A difference marked `~`
 is within two standard errors of the matches' differences: it means nothing.
 
 It needs what arena.py needs: BTM (a checkout with the match runner built) and TA_GAME.
 """
 import argparse
 import collections
+import contextlib
 import math
 import os
 import re
@@ -38,6 +39,7 @@ COM = re.compile(r"meter com tick (\d+) owner (\d+) foe (-?\d+)")
 DEATH = re.compile(r"meter comdeath tick (\d+) owner (\d+)")
 LOG = re.compile(r"\bAIL1 (\d+) (\d+) (\w+) (.*)$")
 STACK = re.compile(r"report tick \d+ player (\d+) debug(?: -?\d+){16} stack (\d+)")
+RAID = re.compile(r"raiders tick (\d+) (?:killed (\w+) of|lost by) (\d+)")
 COST = re.compile(r"cost: AI Plus: (.*) steps a tick on average, (.*) at most")
 
 
@@ -59,12 +61,45 @@ def build(what):
         tar = subprocess.run(["git", "archive", ref], cwd=ROOT, capture_output=True, check=True).stdout
         subprocess.run(["tar", "-x"], cwd=source, input=tar, check=True)
     for seat in (0, 1):
-        env = dict(os.environ, KNOB_PLAYERS=str(1 << seat), KNOB_DEBUG="1", KNOB_LOG_ALL="1", CARGO_BUILD_JOBS="4", **{f"KNOB_{k}": v for k, v in knobs.items()})
+        env = dict(os.environ, KNOB_PLAYERS=str(1 << seat), KNOB_LOG_ALL="1", CARGO_BUILD_JOBS="4", **{f"KNOB_{k}": v for k, v in knobs.items()})
+        # The module goes beside a copy of the mod's other files, which pack.py takes the digests of. No old module stays, so a failed build shows.
+        shutil.rmtree(os.path.join(built, str(seat)), ignore_errors=True)
+        shutil.copytree(os.path.join(source, "mod"), os.path.join(built, str(seat)), ignore=shutil.ignore_patterns("*.wasm"))
         folder = os.path.relpath(os.path.join(built, str(seat)), source).replace(os.sep, "/")
-        done = subprocess.run(["sh", "build.sh", folder], cwd=source, env=env, capture_output=True, text=True)
+        with place():
+            done = subprocess.run(["sh", "build.sh", folder], cwd=source, env=env, capture_output=True, text=True)
         if done.returncode:
             sys.exit(f"{ref} does not build:\n{done.stdout}{done.stderr}")
     return built
+
+
+@contextlib.contextmanager
+def place():
+    """One of the machine's places for a match or a build, where MATCH_SLOTS is a folder and MATCH_SLOTS_MOST how many it has: for several
+    runs of this script at once. A place is a file that its process holds open and locked, so it is free again however the process ends."""
+    folder = os.environ.get("MATCH_SLOTS")
+    if not folder or os.name != "nt":
+        yield
+        return
+    import msvcrt
+    os.makedirs(folder, exist_ok=True)
+    while True:
+        for i in range(int(os.environ.get("MATCH_SLOTS_MOST", "6"))):
+            f = open(os.path.join(folder, str(i)), "a+")
+            try:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            except OSError:
+                f.close()
+                continue
+            try:
+                yield
+            finally:
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+                f.close()
+            return
+        time.sleep(0.5)
 
 
 def amount(text):
@@ -77,6 +112,7 @@ def read(path, seat, ticks):
     """One match's numbers for each of its two slots."""
     reports, has = collections.defaultdict(dict), collections.defaultdict(dict)
     log = collections.defaultdict(lambda: collections.defaultdict(list))
+    raids = collections.defaultdict(collections.Counter)
     near, deaths, stack, costs, failed = collections.Counter(), {}, collections.Counter(), [], False
     end = ticks
     with open(path, encoding="utf-8", errors="replace") as f:
@@ -94,6 +130,8 @@ def read(path, seat, ticks):
                 log[int(m[2])][m[3]].append((int(m[1]), dict(w.split("=", 1) for w in m[4].split() if "=" in w)))
             elif m := STACK.search(line):
                 stack[int(m[1])] = max(stack[int(m[1])], int(m[2]))
+            elif m := RAID.search(line):
+                raids[int(m[3])]["shot" if not m[2] else "extractors" if "MEX" in m[2] else "others"] += 1
             elif m := COST.search(line):
                 costs.append(amount(m[2]))
             elif line.startswith("testmode: game over at tick"):
@@ -143,11 +181,23 @@ def read(path, seat, ticks):
             seen = [t for t, v in k.get("know", []) if int(v.get("bld", 0)) + int(v.get("ex", 0)) + int(v.get("com", 0)) > 0]
             ends = [v for _, v in k.get("waveend", [])]
             part = lambda v, key: int(v.get(key, "0").split("/")[-1])
+            at = lambda minute, *keys: next((sum(int(v.get(key, 0)) for key in keys) for t, v in k.get("units", []) if t >= 1800 * minute), None)
+            acts = [v for _, v in k.get("act", [])]
+            for minute in (5, 8, 10, 15, 20):
+                row[f"builders at {minute}"], row[f"extractors at {minute}"], row[f"army metal at {minute}"] = at(minute, "con", "acon"), at(minute, "ex", "moho"), at(minute, "val")
+            row.update({
+                "mobile units built": sum(int(v.get("built", "0/0").split("/")[0]) for v in acts),
+                "own metal lost": sum(part(v, "lost") for v in acts),
+                "enemy metal killed": sum(int(v.get("killed", 0)) for v in acts),
+                "wave size": sum(int(v.get("n", 0)) for _, v in k.get("wave", [])) / len(k["wave"]) if k.get("wave") else None,
+            })
             row.update({
                 "base known, min": seen[0] / 1800 if seen else None,
                 "waves sent": len(k.get("wave", [])),
                 "wave kills/losses": sum(part(v, "killed") for v in ends) / max(sum(part(v, "lost") for v in ends), 1) if ends else None,
             })
+        if raids:
+            row.update({"raiders: extractors taken": raids[slot]["extractors"], "raiders: others taken": raids[slot]["others"], "raiders shot down": raids[slot]["shot"]})
         row["_steps"] = costs[0 if slot == 0 else 1] if len(costs) >= 2 else None
         rows[slot] = row
     return rows
@@ -164,6 +214,8 @@ def main():
     p.add_argument("--base-level", help="the level of BASE, where it differs from NEW's")
     p.add_argument("--seeds", default="1")
     p.add_argument("--keep", default="last", help="the run's folder in results/quick")
+    p.add_argument("--raiders", action="store_true", help="a third player sends packs of Flashes at both players' extractors (raiders/); the maps need three starts")
+    p.add_argument("--also", action="append", default=[], help="the folder of one more mod for each match, as a map pack (may be given more than once)")
     p.add_argument("--core", help="the match runner (or CORE); else BTM/core/target/release/core")
     a = p.parse_args()
     game = os.environ.get("TA_GAME") or sys.exit("set TA_GAME")
@@ -194,11 +246,16 @@ def main():
                 text += f"player{slot}.computer {slot + 1} {levels[slot].lower()}\n"
             else:
                 cmd += ["--mod-setting", f"{slot + 1}:level={levels[slot]}"]
+        if a.raiders:
+            text += "player2.controller human\nplayer2.side ARM\n"
         with open(stem + ".txt", "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         cmd += ["--mod-dir", os.path.join(ROOT, "referee"), "--mod-setting", f"3:every={EVERY}", "--mod-setting", "3:units=1", "--mod-dir", os.path.join(ROOT, "meter")]
+        for folder in [os.path.join(ROOT, "raiders")] * a.raiders + a.also:
+            cmd += ["--mod-dir", folder]
         with open(stem + ".log", "w", encoding="utf-8") as log:
-            subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, CORE_NOPRES="1", CORE_COSTS="1"), cwd=ROOT)
+            with place():
+                subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, env=dict(os.environ, CORE_NOPRES="1", CORE_COSTS="1"), cwd=ROOT)
         shutil.rmtree(stem + ".out", ignore_errors=True)
         os.remove(stem + ".txt")
         return match, read(stem + ".log", seat, a.ticks)
