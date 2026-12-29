@@ -145,6 +145,12 @@ fn lost_extractor(slot: u32, at: Cell, now: u32) {
     keep::LOST.set(first + i, lost);
 }
 
+/// Whether an enemy has taken an extractor of the player's.
+pub fn raided(slot: u32) -> bool {
+    let first = slot as usize % 10 * LOST;
+    (0..LOST).any(|i| keep::LOST.get(first + i).times > 0)
+}
+
 /// The deposits that rest, read once for a search (`rests`).
 pub fn resting(slot: u32, now: u32) -> [Option<Cell>; LOST] {
     let first = slot as usize % 10 * LOST;

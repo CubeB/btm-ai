@@ -482,7 +482,7 @@ fn census(player: Player, memory: &mut Memory, now: u32) -> Census {
             }
         } else if is_energy(def) {
             c.energy += 1;
-        } else if def.armed() {
+        } else if def.armed() && (!GROUND_TOWER || def.anti_air().is_none()) {
             c.towers += 1;
         }
     }
@@ -500,6 +500,63 @@ const ENERGY_LEAD: u32 = knob!("ENERGY_LEAD", 1) as u32;
 const FACTORIES: u32 = knob!("FACTORIES", 5) as u32;
 /// The gun towers of a base: this many for each factory, and no more than `Level::towers`.
 const TOWERS_EACH: u32 = knob!("TOWERS_EACH", 1) as u32;
+/// Whether the gun towers of the plan are guns for the ground alone. The cheapest armed building is an anti-air missile
+/// tower, which does next to nothing to a tank; without this it is what gets built, and the anti-air towers of the air
+/// arm fill the count besides.
+const GROUND_TOWER: bool = knob!("GROUND_TOWER", 1) != 0.0;
+/// Gun towers by the extractors away from the base, to this many (0: none): a builder builds one by an extractor within
+/// `MEX_WALK` cells that no gun for the ground covers within `MEX_COVER` cells, the one with the most extractors round
+/// it first, while the player stores `MEX_METAL` metal and no armed enemy is near.
+const MEX_TOWERS: u32 = knob!("MEX_TOWERS", 8) as u32;
+const MEX_COVER: i32 = knob!("MEX_COVER", 16) as i32;
+const MEX_WALK: i32 = knob!("MEX_WALK", 64) as i32;
+const MEX_METAL: f32 = knob!("MEX_METAL", 20);
+/// Whether they are built only once an enemy has taken an extractor of the player's: a match with no raids pays
+/// nothing for them.
+const MEX_AFTER_LOSS: bool = knob!("MEX_AFTER_LOSS", 1) != 0.0;
+/// A gun within this many cells of the base is the base's, and none of the extractors'.
+const MEX_OUT: i32 = 32;
+
+/// A gun tower for the ground.
+fn is_ground_gun(def: Def) -> bool {
+    !def.mobile() && fits(def, Want::Tower) && def.anti_air().is_none()
+}
+
+/// A tower for a builder to build by the extractors (`MEX_TOWERS`): its type and the extractor.
+fn mex_tower(builder: Unit, player: Player, world: &World) -> Option<(u32, Cell)> {
+    if MEX_TOWERS == 0 || crate::level::level().towers == 0 || player.metal() < MEX_METAL || (MEX_AFTER_LOSS && !ground::raided(builder.owner())) {
+        return None;
+    }
+    let kind = builder.def().builds().filter(|&k| is_ground_gun(Def::of_kind(k))).min_by_key(|&k| Def::of_kind(k).metal_cost() as i32)?;
+    // Where the guns stand, and where a builder is on its way to build one.
+    let guns = || {
+        player.units().filter_map(|u| {
+            let def = u.def();
+            if is_ground_gun(def) {
+                return Some((u.cell(), false));
+            }
+            let order = u.order().filter(|o| def.mobile() && o.kind() == game::ORDER_BUILD && is_ground_gun(Def::of_kind(o.build_kind())));
+            order.map(|o| (o.cell(), true))
+        })
+    };
+    // One at a time, and so many in all.
+    let out = |at: Cell| distance(at, world.home) > MEX_OUT;
+    if guns().any(|(at, ordered)| ordered && out(at)) || guns().filter(|&(at, _)| out(at)).count() as u32 >= MEX_TOWERS {
+        return None;
+    }
+    let extractors = || player.units().filter(|u| u.def().extracts_metal() && !u.def().mobile());
+    let cluster = |at: Cell| extractors().filter(|u| distance(u.cell(), at) <= MEX_COVER).count();
+    let slot = builder.owner();
+    let quiet = |at: Cell| !crate::sight::enemy(slot).any(|k| k.def.mobile() && k.def.armed() && k.fresh() && distance(k.cell, at) <= COMMANDER_THREAT);
+    extractors()
+        .map(|u| u.cell())
+        .filter(|&at| out(at) && distance(at, builder.cell()) <= MEX_WALK && !guns().any(|(gun, _)| distance(gun, at) <= MEX_COVER))
+        .filter(|&at| !builder.def().is_commander() || crate::caution::allowed(builder, at))
+        .filter(|&at| quiet(at))
+        .max_by_key(|&at| (cluster(at), -distance(at, builder.cell())))
+        .map(|at| (kind, at))
+}
+
 /// Metal makers are built while energy is to spare, to this many.
 const MAKERS: u32 = knob!("MAKERS", 4) as u32;
 /// The energy that must be coming in beyond what is used before a metal maker is built.
@@ -708,7 +765,7 @@ pub fn fits(def: Def, want: Want) -> bool {
         Want::Energy => is_energy(def),
         Want::Factory => def.is_builder(),
         Want::Maker => def.makes_metal(),
-        Want::Tower => !def.is_builder() && !def.extracts_metal() && !def.makes_metal() && !is_energy(def) && def.firepower() > 0.0,
+        Want::Tower => !def.is_builder() && !def.extracts_metal() && !def.makes_metal() && !is_energy(def) && def.firepower() > 0.0 && (!GROUND_TOWER || def.anti_air().is_none()),
         Want::Storage => crate::energy::is_store(def),
         Want::Bunker => scrap::is_store(def),
     }
@@ -1619,6 +1676,8 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             let tower = tower || sea::great_yard(builder, player).is_some_and(|(kind, around)| build_around(builder, kind, around, player, memory, now));
             // Second tier: the advanced factory comes before the wants once the first tier is running.
             let tower = tower || tier::factory(builder, player, memory, &c, world, now);
+            // A gun by extractors that have none (`MEX_TOWERS`).
+            let tower = tower || mex_tower(builder, player, world).is_some_and(|(kind, around)| build_around(builder, kind, around, player, memory, now));
             // Scrap: metal that lies about, while the store is low.
             let free = |memory: &Memory, at: Cell| !memory.barred(at, builder.kind()) && (!builder.def().is_commander() || crate::caution::allowed(builder, at));
             let tower = tower || scrap::take(builder, player, world.home, |at| free(memory, at));
