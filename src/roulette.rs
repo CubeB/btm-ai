@@ -49,6 +49,9 @@ const WORK: f32 = knob!("ROULETTE_WORK", 1);
 const SQUARE: bool = knob!("ROULETTE_SQUARE", 1) != 0.0;
 /// The constructors a player has before its first roll.
 const ROLL_AFTER: u32 = knob!("ROULETTE_AFTER", 1) as u32;
+/// Rolls and slots take no more than this share of all the metal the player has made: the rest is for units and buildings
+/// (0: no limit).
+const BUDGET: f32 = knob!("ROULETTE_BUDGET", 0.15);
 /// The metal a second that comes in before an aircraft plant is built for bombers: they have to be rolled for first.
 pub const AIR_INCOME: f32 = knob!("ROULETTE_AIR", 12);
 /// The metal that an aircraft plant's rolls are weighed against, once it has a bomber to make and before.
@@ -146,22 +149,30 @@ fn side(list: usize) -> &'static [u8] {
 const LIST: usize = 2 + UNITS;
 pub const KINDS: usize = LABS * LIST;
 
-/// Kept for the match: whether the roulette is one this file cannot play.
-static mut STRANGE: bool = false;
+/// Kept for the match: whether the roulette is one this file cannot play, and the metal each player has ordered rolls
+/// and slots for.
+#[derive(Clone, Copy)]
+struct Match {
+    strange: bool,
+    spent: [u16; 10],
+}
+
+const FRESH: Match = Match { strange: false, spent: [0; 10] };
+static mut MATCH: Match = FRESH;
 /// Where the roulette's store is in this call, 0 without it.
 static mut AT: u32 = 0;
 /// How many units its store has the marks of.
 static mut MARKED: u32 = 0;
 
-pub const KEPT: usize = size_of::<bool>();
+pub const KEPT: usize = size_of::<Match>();
 
 pub fn kept() -> crate::keep::Kept {
-    crate::keep::Kept::of(&raw mut STRANGE)
+    crate::keep::Kept::of(&raw mut MATCH)
 }
 
 fn give_up() {
     // SAFETY: the module runs on one thread.
-    unsafe { STRANGE = true }
+    unsafe { MATCH.strange = true }
 }
 
 fn at() -> u32 {
@@ -182,7 +193,7 @@ pub fn begin() {
 /// A new match: the types of the lists are looked up once.
 pub fn forget() {
     // SAFETY: the module runs on one thread.
-    unsafe { STRANGE = false };
+    unsafe { MATCH = FRESH };
     if at() == 0 {
         return;
     }
@@ -197,7 +208,7 @@ pub fn forget() {
 /// Whether the roulette is in the match and this file can play it.
 pub fn on() -> bool {
     // SAFETY: the module runs on one thread.
-    at() != 0 && unsafe { !STRANGE }
+    at() != 0 && unsafe { !MATCH.strange }
 }
 
 fn word(at: u32) -> u32 {
@@ -637,8 +648,16 @@ pub fn pass(player: Player, constructors: u32, world: &World) -> Told {
         let level = lab.level();
         let price = |metal: f32| metal * (1.0 + ENERGY * ENERGY_FOR_METAL);
         let now = need.total(&set);
-        let roll = (need.after_roll(lab, &set, hand.bought, open, hand.unlucky, world) - now) * coming - price(ROLL_METAL[level]);
-        let buy = if hand.bought < SLOTS {
+        // What is left of the share of the metal made that rolls and slots may take.
+        // SAFETY: the module runs on one thread.
+        let spent = unsafe { MATCH.spent[player.slot() as usize % 10] } as f32;
+        let left = if BUDGET > 0.0 { BUDGET * player.metal_made() - spent } else { f32::MAX };
+        let roll = if ROLL_METAL[level] <= left {
+            (need.after_roll(lab, &set, hand.bought, open, hand.unlucky, world) - now) * coming - price(ROLL_METAL[level])
+        } else {
+            f32::MIN
+        };
+        let buy = if hand.bought < SLOTS && SLOT_METAL[level][hand.bought] <= left {
             let place = open.or(Some(hand.bought));
             (need.after_roll(lab, &set, hand.bought + 1, place, hand.unlucky, world) - now) * coming - price(SLOT_METAL[level][hand.bought])
         } else {
@@ -653,6 +672,11 @@ pub fn pass(player: Player, constructors: u32, world: &World) -> Told {
         let paid = player.metal() >= metal && player.energy() >= energy;
         if (paid && player.energy() >= 1.5 * energy) || (factory.idle() && player.energy() >= 0.5 * energy) {
             say(lab, factory, what, 1);
+            // SAFETY: the module runs on one thread.
+            unsafe {
+                let spent = &mut MATCH.spent[player.slot() as usize % 10];
+                *spent = spent.saturating_add(metal as u16);
+            }
             told.0[lab.0] = Some(factory);
         }
     }
