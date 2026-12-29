@@ -22,8 +22,8 @@ game's own and those of other mods.
 - Builders with nothing to build help a factory, and guns that reach far answer ships off its coast.
 - Its commander uses the D-gun on any armed enemy that comes within reach, but stays out of enemy bases and keeps clear of an
   enemy commander.
-- With Factory Roulette 0.10.2 or 0.11.0 in the match it plays by its rules: it rolls, buys slots, keeps or discards what it
-  rolled, and builds only what is in its slots. It does not know version 0.12.0 yet, and plays as if it were not there.
+- With Factory Roulette 0.10.2 to 0.12.1 in the match it plays by its rules: it rolls, buys slots, keeps or discards what it
+  rolled, and builds only what is in its slots. With a version that it does not know it plays as if it were not there.
 
 It gets no extra metal, energy or units at any level. Even on Easy it is stronger than the game's own computer player.
 

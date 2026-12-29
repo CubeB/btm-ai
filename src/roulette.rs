@@ -12,8 +12,8 @@
 //! impossible number of the first unit on the type's list: `what << 6 | number`. `say` does the same with `hooks.Send`.
 //! What the slots hold is read from the roulette's store, which every mod of a match may read.
 //!
-//! **Which version.** Written for 0.10.2 and 0.11.0, by what they do. A store of another size, or with something in it that
-//! this file cannot read, is taken for another version, and the player then builds as it does without the roulette
+//! **Which version.** Written for 0.10.2 to 0.12.1 and the coming 0.13.0 (`marked`), by what they do. A store of another size, or with something in
+//! it that this file cannot read, is taken for another version, and the player then builds as it does without the roulette
 //! (`on`). So it does when a message is not answered (`check`), as the factory would build the impossible number.
 
 use core::mem::size_of;
@@ -63,12 +63,21 @@ const FACTORY_COST: f32 = knob!("ROULETTE_FACTORY", 5);
 // ---- the roulette's own numbers
 
 const NAME: &[u8] = b"Factory roulette\0";
-const STORE: i32 = 176128;
-/// In its store: the slots of each player's type of factory, 48 bytes each, and the marks of each unit, a word each.
+/// How many units a version of the roulette keeps the marks of, by the size of its store: 0 for one this file does not know.
+/// (No table: the module's data has no room for one.)
+fn marked(store: i32) -> u32 {
+    match store {
+        176128 => 6144,  // 0.10.2 and 0.11.0
+        151552 => 6144,  // 0.12.0, without the ranks, which are a mod of their own since
+        669952 => 32064, // 0.12.1, for unit limits above 614 a player
+        798208 => 32064, // 0.13.0 as offered to its author, with the stuns of Dan's units behind the rest
+        _ => 0,
+    }
+}
+/// In the store of each: the slots of each player's type of factory, 48 bytes each, and the marks of each unit, a word each.
 const LABS_AT: u32 = 8192;
 const LAB_SIZE: u32 = 48;
 const MARKS_AT: u32 = 28672;
-const MARKED: u32 = 6144;
 
 pub const SLOTS: usize = 5;
 /// What a message says: the numbers below are a unit from a slot, `BUILDER_SLOT` the construction unit.
@@ -141,6 +150,8 @@ pub const KINDS: usize = LABS * LIST;
 static mut STRANGE: bool = false;
 /// Where the roulette's store is in this call, 0 without it.
 static mut AT: u32 = 0;
+/// How many units its store has the marks of.
+static mut MARKED: u32 = 0;
 
 pub const KEPT: usize = size_of::<bool>();
 
@@ -163,7 +174,8 @@ pub fn begin() {
     // SAFETY: the imports read the name, which ends with a 0.
     unsafe {
         let index = if PLAYED { find_mod(NAME.as_ptr()) } else { -1 };
-        AT = if index >= 0 && store_size(index) == STORE { store_of(index) } else { 0 };
+        MARKED = if index >= 0 { marked(store_size(index)) } else { 0 };
+        AT = if MARKED != 0 { store_of(index) } else { 0 };
     }
 }
 
@@ -392,7 +404,8 @@ fn marks(unit: u32) -> (f32, f32) {
 /// The marks of a unit of the match, its own player's or an enemy's: they show on its model. 1 and 1 for none.
 pub fn marks_of(unit: Unit) -> (f32, f32) {
     let number = unit.number();
-    if !on() || number >= MARKED {
+    // SAFETY: the module runs on one thread.
+    if !on() || number >= unsafe { MARKED } {
         return (1.0, 1.0);
     }
     marks(word(at() + MARKS_AT + 4 * number))

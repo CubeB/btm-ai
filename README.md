@@ -139,8 +139,9 @@ reads what the slots hold, and the marks of each unit, from the roulette's store
   share the slots. An aircraft plant waits until 12 metal a second come in, since its bomber has to be rolled for.
 - **Strength.** The marks of its own units, and of the enemy units it knows of, count when it compares forces and picks targets.
 
-**When it does not know the version.** This is written for the roulette's 0.10.2 and 0.11.0, from what they do, and the numbers in
-`src/roulette.rs` are theirs. If the store has another size, holds something the mod cannot read, or a message is not answered within
+**When it does not know the version.** This is written for the roulette's 0.10.2 to 0.12.1, and the 0.13.0 offered to its author, from what they do, and the numbers in
+`src/roulette.rs` are theirs. It knows a version by the size of its store (`marked`), which 0.12.0, 0.12.1 and 0.13.0 each changed, with
+the rest as it was. If the store has another size, holds something the mod cannot read, or a message is not answered within
 a second, the mod takes the message back and plays on as if the roulette were not there. A new version of the roulette is worth a
 look at `LISTS`, `CHANCE`, `LOW`, `HIGH` and the prices.
 
