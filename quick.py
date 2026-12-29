@@ -32,6 +32,7 @@ OUT = os.path.join(arena.RESULTS, "quick")
 T2 = {side + name for side in ("ARM", "COR") for name in ("ALAB", "AVP", "AAP")}
 SCOUTS = {"ARMFAV", "CORFAV", "ARMPEEP", "CORFINK"}
 EVERY = 300
+BUILDERS, EXTRACTORS = re.compile(r"^(ARM|COR)(A?C[KVAS]|CSA|ACSUB)$"), re.compile(r"(MEX|MOHO|UWMME)$")
 
 REPORT = re.compile(r"Referee: tick \d+: report tick (\d+) player (\d+) units (\d+) armed (\d+) metal (\S+) \S+ energy (\S+) \S+ made_metal (\d+) made_energy \d+ kills (\d+) losses (\d+)(?: wasted (\d+) (\d+))?")
 HAS = re.compile(r"Referee: tick \d+: report tick (\d+) player (\d+) has (.*)")
@@ -176,15 +177,16 @@ def read(path, seat, ticks):
             "both coms die": float(len(deaths) == 2 and abs(deaths[0] - deaths[1]) < 150),
             "stack, bytes": stack[slot] or None,
         }
+        for minute in (5, 8, 11, 14, 18):  # by the referee, so that a build without the match log has them too
+            t = next((t for t in sorted(has[slot]) if t >= 1800 * minute), None)
+            count = lambda names: None if t is None else sum(n for name, n in has[slot][t].items() if names.search(name))
+            row[f"builders at {minute}"], row[f"extractors at {minute}"], row[f"armed at {minute}"] = count(BUILDERS), count(EXTRACTORS), r[t][1] if t in r else None
         k = log[slot]
         if k.get("eco") or k.get("know"):
             seen = [t for t, v in k.get("know", []) if int(v.get("bld", 0)) + int(v.get("ex", 0)) + int(v.get("com", 0)) > 0]
             ends = [v for _, v in k.get("waveend", [])]
             part = lambda v, key: int(v.get(key, "0").split("/")[-1])
-            at = lambda minute, *keys: next((sum(int(v.get(key, 0)) for key in keys) for t, v in k.get("units", []) if t >= 1800 * minute), None)
             acts = [v for _, v in k.get("act", [])]
-            for minute in (5, 8, 10, 15, 20):
-                row[f"builders at {minute}"], row[f"extractors at {minute}"], row[f"army metal at {minute}"] = at(minute, "con", "acon"), at(minute, "ex", "moho"), at(minute, "val")
             row.update({
                 "mobile units built": sum(int(v.get("built", "0/0").split("/")[0]) for v in acts),
                 "own metal lost": sum(part(v, "lost") for v in acts),
