@@ -150,14 +150,15 @@ const LIST: usize = 2 + UNITS;
 pub const KINDS: usize = LABS * LIST;
 
 /// Kept for the match: whether the roulette is one this file cannot play, and the metal each player has ordered rolls
-/// and slots for.
+/// and slots for, in `STEP`s, which every price is a whole number of.
 #[derive(Clone, Copy)]
 struct Match {
-    /// Not 0: it is. A whole word, so that the kept state has no padding.
-    strange: u32,
-    spent: [u32; 10],
+    /// Not 0: it is. As wide as `spent`'s numbers, so that the kept state has no padding.
+    strange: u16,
+    spent: [u16; 10],
 }
 
+const STEP: f32 = 25.0;
 const FRESH: Match = Match { strange: 0, spent: [0; 10] };
 static mut MATCH: Match = FRESH;
 /// Where the roulette's store is in this call, 0 without it.
@@ -651,7 +652,7 @@ pub fn pass(player: Player, constructors: u32, world: &World) -> Told {
         let now = need.total(&set);
         // What is left of the share of the metal made that rolls and slots may take.
         // SAFETY: the module runs on one thread.
-        let spent = unsafe { MATCH.spent[player.slot() as usize % 10] } as f32;
+        let spent = STEP * unsafe { MATCH.spent[player.slot() as usize % 10] } as f32;
         let left = if BUDGET > 0.0 { BUDGET * player.metal_made() - spent } else { f32::MAX };
         let roll = if ROLL_METAL[level] <= left {
             (need.after_roll(lab, &set, hand.bought, open, hand.unlucky, world) - now) * coming - price(ROLL_METAL[level])
@@ -676,7 +677,7 @@ pub fn pass(player: Player, constructors: u32, world: &World) -> Told {
             // SAFETY: the module runs on one thread.
             unsafe {
                 let spent = &mut MATCH.spent[player.slot() as usize % 10];
-                *spent = spent.saturating_add(metal as u32);
+                *spent = spent.saturating_add((metal / STEP) as u16);
             }
             told.0[lab.0] = Some(factory);
         }
