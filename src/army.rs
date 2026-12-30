@@ -353,7 +353,7 @@ pub(crate) const BUILDINGS_SEEN: usize = 128;
 /// Whether the units that wait at home go together for a raid on the player's outlying buildings: an enemy fighting unit
 /// within `PACK_NEAR` cells of one and no farther than `PACK_FAR` from the base, when they are at least `PACK_ODDS` times
 /// as strong as the raiders there. Fewer of them would only die one by one.
-const PACKS: bool = crate::knob::knob!("PACKS", 1) != 0.0;
+const PACKS: bool = crate::knob::knob!("PACKS", 0) != 0.0;
 const PACK_NEAR: i32 = crate::knob::knob!("PACK_NEAR", 24) as i32;
 const PACK_FAR: i32 = crate::knob::knob!("PACK_FAR", 140) as i32;
 const PACK_ODDS: f32 = crate::knob::knob!("PACK_ODDS", 0.5);
