@@ -301,10 +301,15 @@ pub struct World {
 /// A wave's target is a building more than this many cells from the enemy commander, while there is one (0: any).
 pub(crate) const AVOID: i32 = crate::knob::knob!("AVOID", 0) as i32;
 /// No wave leaves until the player's fighting units are this many times as strong as the enemy's armed units (0: no
-/// such rule), and one that is out comes home below `HOLD_BACK` times. A commander with a D-gun counts `DGUN_WORTH` more.
-const HOLD: f32 = crate::knob::knob!("HOLD", 0);
+/// such rule), or `HOLD_MOST` of them are ready: waves of a few units die one by one, and at home they fight under the
+/// towers and beside the commander. A wave that is out comes home below `HOLD_BACK` times. A commander with a D-gun
+/// counts `DGUN_WORTH` more.
+const HOLD: f32 = crate::knob::knob!("HOLD", 1);
 const HOLD_BACK: f32 = crate::knob::knob!("HOLD_BACK", 0);
 pub(crate) const DGUN_WORTH: f32 = crate::knob::knob!("DGUN_WORTH", 100);
+/// With `HOLD`, so many units leave as a wave however strong the enemy is (0: they do not): an army that only waited
+/// for an enemy that grows faster would never go.
+const HOLD_MOST: u32 = crate::knob::knob!("HOLD_MOST", 14) as u32;
 
 /// A wave this many times as strong as what guards the commander strikes again without the rest (0: never).
 const OVERWHELM: f32 = crate::knob::knob!("OVERWHELM", 0);
@@ -741,8 +746,10 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     // A wave worn down to a third of what it was, or out while the player is losing, comes home and joins the next:
     // what is left of it does little alone, and dies one by one. A strike that is gaining on the commander stays.
     // The army stays at home, where the commander's D-gun and the units just made fight with it, until it is `HOLD`
-    // times as strong as all the enemy has; a wave that is out comes home when it is below `HOLD_BACK` times.
-    let holding = HOLD > 0.0 && world.mine < if memory.attacking { HOLD_BACK } else { HOLD } * world.theirs;
+    // times as strong as all the enemy has or `HOLD_MOST` units are ready; a wave that is out comes home when it is
+    // below `HOLD_BACK` times.
+    let mustered = !memory.attacking && HOLD_MOST > 0 && if memory.regroup { waiting } else { all } >= HOLD_MOST;
+    let holding = HOLD > 0.0 && !mustered && world.mine < if memory.attacking { HOLD_BACK } else { HOLD } * world.theirs;
     let losing = (RETREAT_ON && world.chance < LOSING) || holding;
     let mut joining = false;
     let mut home: Option<Memory> = None;
@@ -777,7 +784,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     let learnt = LEARNS * memory.failed as u32;
     let size = WAVE_SIZE + growth(now, WAVE_GROWS, WAVE_GROWN) + learnt;
     let smallest = WAVE_LEAST + growth(now, 2 * WAVE_GROWS, WAVE_GROWN / 2) + learnt;
-    if !memory.attacking && !ended && !losing && (ready >= size || (ready >= smallest && now.wrapping_sub(memory.since) >= patience)) {
+    if !memory.attacking && !ended && !losing && (mustered || ready >= size || (ready >= smallest && now.wrapping_sub(memory.since) >= patience)) {
         memory.attacking = true;
         memory.regroup = false;
         memory.fought = me.fought();
