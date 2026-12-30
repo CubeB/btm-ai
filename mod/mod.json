@@ -1,12 +1,12 @@
 {
   "format": 1,
   "name": "AI Plus",
-  "version": "2.5",
+  "version": "2.6",
   "description": "A stronger computer player at four levels, to choose for each computer player of a skirmish or multiplayer match. It raids, bombs, builds defences and ships, attacks in waves, and moves on to the second tier in long games.",
   "readme": "README.md",
   "requires": {"hooks": 1, "layout": 1, "lua": 1, "client_lua": 1},
   "parts": [
-    {"kind": "module", "name": "ai_plus.wasm", "digest": "edd0d86c80288ae92595daf026ce72ac14d90125ce5d0b361a641dcc0923b238", "fuel_budget": 500000000, "imports": ["FindMod", "Log", "Self", "Send", "Store", "StoreSize", "StoreWrite"]},
+    {"kind": "module", "name": "ai_plus.wasm", "digest": "81e1f13d5d17e441b29ea063f6beb1c74efd225ba1e7d19e91e17e77d87d7535", "fuel_budget": 500000000, "imports": ["FindMod", "Log", "Self", "Send", "Store", "StoreSize", "StoreWrite"]},
     {"kind": "lua", "name": "talk.lua", "digest": "3b478bfe4014cb53eb7e463dab4239ecf47f832701db28ccae822ee99010673a"},
     {"kind": "lua", "name": "chat.lua", "digest": "354c3adacd50d59684277d06e3a5d5e26fc6d8a10cccd5ebd5dad609eba5ac36", "synced": false}
   ],

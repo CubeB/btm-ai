@@ -139,6 +139,11 @@ reads what the slots hold, and the marks of each unit, from the roulette's store
   share the slots. An aircraft plant waits until 12 metal a second come in, since its bomber has to be rolled for.
 - **Strength.** The marks of its own units, and of the enemy units it knows of, count when it compares forces and picks targets.
 
+**How much it rolls** (since 2.6). Rolls and slots take at most 15% of all the metal the player has made (`ROULETTE_BUDGET`; 0: no
+limit), so that the rest goes into units. 2.6 against 2.5 with 0.12.1, 20 minutes, 16 matches each: with raiders a lead of 0.64 and 151 mobile
+units built for 92; without, 0.54 and 132 for 112. Three runs of earlier builds of 2.6 gave 0.35 (8 matches), 0.59 (16) and 0.50 (12).
+A limit of 8% built more units and led no more.
+
 **When it does not know the version.** This is written for the roulette's 0.10.2 to 0.12.1, and the 0.13.0 offered to its author, from what they do, and the numbers in
 `src/roulette.rs` are theirs. It knows a version by the size of its store (`marked`), which 0.12.0, 0.12.1 and 0.13.0 each changed, with
 the rest as it was. If the store has another size, holds something the mod cannot read, or a message is not answered within
@@ -334,8 +339,8 @@ either side and added units work.
 - **Second tier** (`src/tier.rs`; `TIER2`, on: see "The second tier"). An advanced constructor is a mobile builder
   whose best extractor takes more of a deposit than those of the player's own builders, and an advanced factory a
   building that makes one. Once the first tier is running (eight extractors, `TIER2_EXTRACTORS`, or no deposit left
-  in a constructor's reach; 12 metal a second as a mean over 20 seconds, `TIER2_INCOME`, or after 12 minutes 7 once that has not risen by a tenth for three minutes, `TIER2_STALL`; a factory, and three
-  fighting units standing) and no enemy fighting unit has been near the base for half a minute, the next
+  in a constructor's reach; 12 metal a second as a mean over 20 seconds, `TIER2_INCOME`, or after 12 minutes 7 once that has not risen by a tenth for three minutes, `TIER2_STALL`; a factory, and twelve
+  fighting units standing, `TIER2_FIGHTERS`) and no enemy fighting unit has been near the base for half a minute, the next
   constructor that can builds the advanced factory. The factory makes one advanced constructor, again when it is lost, and nothing else. That constructor
   reclaims the player's extractor on the deposit where a better one gains most, builds the better one where it
   stood, and goes on to the next, each begun only with the energy for it coming in (the plan's builders build
@@ -543,6 +548,37 @@ What follows from the numbers:
   its target: the Defender tower (79 metal, reach 700) takes 97 of a Thunder's 320 health a hit, the Samson and the
   Jethro less often. Nothing in the game keeps other weapons from firing at an aircraft; they seldom hit one in
   flight.
+
+### Since 2.5: people who raid (2.6)
+
+From the log of a person's match on Starfish Isle, three people against three of these players and Dastardly Dan. At ten minutes the
+players of this mod had made 4,800 to 5,400 metal, as much as one of the people, but 41, 45 and 60 per cent of it had gone into units, and 93
+per cent of that person's; all three began the advanced factory between 7 and 9.5 minutes, with four to eight units standing. Their waves of
+three to five were spent one after another, and packs of Flashes took the extractors. No match between two computer players shows that, so
+`quick.py --raiders` has a third player send such packs at both (`raiders/`).
+
+- **A wave waits until it can win** (`src/army.rs`, `HOLD` 1, `HOLD_MOST` 14): until the units are as strong as the enemy's that it knows of,
+  towers among them, or fourteen are ready.
+- **The second tier waits for twelve fighting units** (`src/tier.rs`, `TIER2_FIGHTERS`), not three.
+- **Rolling has a budget** (`src/roulette.rs`, `ROULETTE_BUDGET` 0.15): see "Factory Roulette".
+
+Matches of 20 minutes against 2.5, both seats, Hard:
+
+| | Matches | Won, lost | Lead (0.5 is even) |
+| --- | --- | --- | --- |
+| With raiders, four maps | 16 | 5, 1 | 0.66 |
+| Without, four maps | 16 | 1, 0 | 0.53, within noise |
+
+Four other runs with raiders, of builds that also had `GROUND_TOWER` (two of them with `TIER2_FIGHTERS` still 3), gave 11 won and 5 lost of 52,
+and leads from 0.47 to 0.68, so the gain is likely smaller than the first row says. In 40 minutes without raiders such a build and 2.5 were even
+(0.48), and no match had ended. The players still lose most of their
+extractors to the raiders, as 2.5 does.
+
+What did not help under raids, and is off or gone: a third to a fifth constructor (`CONSTRUCTORS`, `CONSTRUCTORS_PER`; one or two armed units fewer at
+eight minutes, and no more extractors); going back first to a deposit that was lost; looking for free deposits farther off (`SITE_OPEN`,
+`EXTRACTOR_FAR`); guns beside the extractors (a dearer economy without raids); sending the units at home after every raider, or
+together after a pack (`PACKS`); calling a wave home that is losing; and guns for the ground as the plan's towers, which are anti-air missile
+towers as the cheapest armed building (`GROUND_TOWER`: 0.54 with raiders, 0.50 without, 32 matches).
 
 ### Since 2.3: on islands (2.4)
 
@@ -1580,7 +1616,7 @@ turned two matches that the build without it wins by force (Painted Desert, Dark
 a player that is winning with its army should not stop to build. Twelve matches cannot tell 3 and 3 from 4 and 4,
 nor 1 and 5; they can tell 0 and 9.
 
-**The knobs** are `TIER2` (1), `TIER2_EXTRACTORS` (8), `TIER2_INCOME` (12), `TIER2_FIGHTERS` (3), `TIER2_CALM`
+**The knobs** are `TIER2` (1), `TIER2_EXTRACTORS` (8), `TIER2_INCOME` (12), `TIER2_FIGHTERS` (12 since 2.6, 3 when this was measured), `TIER2_CALM`
 (30), `TIER2_SHARE` (0.7), `TIER2_SAVE` (0), `TIER2_SPARE` (0), `TIER2_AHEAD` (0) and `TIER2_FUSION` (20), `TIER2_UNITS` (1) and `TIER2_PAYBACK` (0). What
 else was tried on the same twelve matches, some of it on earlier builds of the knob:
 
@@ -1605,7 +1641,7 @@ else was tried on the same twelve matches, some of it on earlier builds of the k
   that with a full maker's energy asked for a constructor began a second reactor before its first maker.
 - `TIER2_SPARE` 1 (the plan keeps a third constructor while one of its two is at the advanced factory): the last
   row of the table. Nothing that twelve matches can tell from the row above it.
-- `TIER2_FIGHTERS` (3) and `TIER2_CALM` (30 seconds) were not varied.
+- `TIER2_FIGHTERS` was varied for 2.6 ("Since 2.5"), `TIER2_CALM` (30 seconds) not.
 
 Seen and left (of which the idle factory is since put right): the advanced factory made nothing but its constructor, and stood idle after it; the advanced
 constructor walks to its deposits with no guard, and the better extractor of a deposit far out is what a raid

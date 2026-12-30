@@ -8,6 +8,8 @@ game's own and those of other mods.
 - In long games it moves on to the second tier: moho mines in place of its extractors, and advanced units in its waves.
 - It gathers its army and attacks in waves: your buildings first, and your commander when the wave is strong enough,
   sooner if it is ahead. Raiders with nothing to attack join the army.
+- It holds its army back until that is as strong as what it knows of yours, or fourteen units are ready, and starts on the second tier
+  only with twelve units standing.
 - Its waves grow as the match goes on.
 - It takes houses, cars and wrecks apart for their metal, and lives on that where there are few deposits.
 - On an island its aircraft plant makes builders too. With a second construction ship they claim the deposits across the water, and
