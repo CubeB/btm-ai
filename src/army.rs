@@ -351,17 +351,10 @@ const JOIN_ANY: bool = crate::knob::knob!("JOIN_ANY", 0) != 0.0;
 
 /// Whether an enemy fighting unit within `DEFEND_NEAR` cells of any of the player's buildings is gone for, as one
 /// near the base is: the extractors far from the base are what a raid kills.
-pub(crate) const DEFEND_ALL: bool = crate::knob::knob!("DEFEND_ALL", 1) != 0.0;
+pub(crate) const DEFEND_ALL: bool = crate::knob::knob!("DEFEND_ALL", 0) != 0.0;
 pub(crate) const DEFEND_NEAR: i32 = crate::knob::knob!("DEFEND_NEAR", 16) as i32;
+pub(crate) const BUILDINGS_SEEN: usize = 128;
 
-/// Whether a place is near a building of the player's that is far from the base (`DEFEND_ALL`).
-pub(crate) fn raided(me: Player, at: Cell) -> bool {
-    DEFEND_ALL && me.units().any(|u| !u.def().mobile() && distance(u.cell(), at) <= DEFEND_NEAR)
-}
-
-/// With `DEFEND_ALL`, units go for an enemy away from the base only when those of no wave are this many times as
-/// strong as the enemy's armed units around it (0: always): sent against a stronger force they die one by one.
-const RESCUE_ODDS: f32 = crate::knob::knob!("RESCUE_ODDS", 1.0);
 /// Whether the wave's target is the nearest enemy building that the army can beat what guards, not the nearest of all:
 /// one whose guard, times `SAFE_ODDS`, is no stronger than the player's fighting units together.
 pub(crate) const SAFE_TARGET: bool = crate::knob::knob!("SAFE_TARGET", 0) != 0.0;
@@ -482,6 +475,18 @@ pub fn look(slot: u32, home: Cell, stuck: bool, failed: u8) -> World {
         return sight::look(slot, home, stuck, failed);
     }
     let me = Player::of_slot(slot);
+    // Where the player's buildings stand, for an enemy that comes near one of them far from the base.
+    let mut mine = [Cell { x: 0, y: 0 }; BUILDINGS_SEEN];
+    let mut mine_count = 0;
+    if DEFEND_ALL {
+        for unit in me.units().filter(|u| !u.def().mobile()) {
+            if mine_count < BUILDINGS_SEEN {
+                mine[mine_count] = unit.cell();
+                mine_count += 1;
+            }
+        }
+    }
+    let raided = |at: Cell| mine[..mine_count].iter().any(|c| distance(*c, at) <= DEFEND_NEAR);
     let mut building: Option<(i32, Unit)> = None;
     let mut any: Option<(i32, Unit)> = None;
     // The same two among the enemy's units that the ground units can walk to (`WALK_TARGET`), and among those that
@@ -528,7 +533,7 @@ pub fn look(slot: u32, home: Cell, stuck: bool, failed: u8) -> World {
             if def.is_commander() && nearer(&commander) {
                 commander = Some((d, unit));
             }
-            if def.mobile() && def.armed() && !unit.unfinished() && nearer(&intruder) && (d <= DEFEND || raided(me, unit.cell())) {
+            if def.mobile() && def.armed() && !unit.unfinished() && nearer(&intruder) && (d <= DEFEND || raided(unit.cell())) {
                 intruder = Some((d, unit));
             }
         }
@@ -886,12 +891,6 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     game::mark(6, memory.attacking as i32 + 10 * world.split as i32);
     // Units that wait for the next wave stand by the bare extractors far from the base.
     let sentries = sentries(me, world.home, || army().filter(|u| !memory.in_wave(*u)));
-    // An intruder far from the base is left alone when what stands around it is stronger than all who would go.
-    let intruder = world.intruder.filter(|&enemy| {
-        let at = cell(enemy);
-        !DEFEND_ALL || RESCUE_ODDS <= 0.0 || distance(at, world.home) <= DEFEND
-            || army().filter(|u| !memory.in_wave(*u)).map(power).sum::<f32>() >= RESCUE_ODDS * sight::guard_at(slot, at)
-    });
     for unit in army() {
         let goes = goes(unit.def());
         // A wave called home goes to the rally point, but for its units that are already near the base.
@@ -913,7 +912,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
         }
         // A sentry goes to its extractor, and with an enemy at the base it goes for that like the rest.
         if let Some(&(_, extractor)) = sentries.iter().flatten().find(|s| s.0 == unit && !memory.in_wave(unit)) {
-            match intruder {
+            match world.intruder {
                 None => stand_by(slot, unit, extractor),
                 Some(intruder) if unit.free() => strike(unit, intruder),
                 Some(_) => {}
@@ -921,8 +920,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             continue;
         }
         // Who defends the base does not run after a raider across the map.
-        let rescues = DEFEND_ALL && intruder.is_some() && unit.order().and_then(|o| o.target()) == intruder;
-        if CHASE_BACK && !rescues && !memory.in_wave(unit) && distance(unit.cell(), world.home) > DEFEND && chases(slot, unit, world.home) {
+        if CHASE_BACK && !memory.in_wave(unit) && distance(unit.cell(), world.home) > DEFEND && chases(slot, unit, world.home) {
             game::order_move(unit, world_pos(rally));
             continue;
         }
@@ -931,7 +929,7 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
         }
         if goes && memory.in_wave(unit) {
             send(unit);
-        } else if let Some(intruder) = intruder {
+        } else if let Some(intruder) = world.intruder {
             strike(unit, intruder);
         } else if distance(unit.cell(), rally) > RALLY_NEAR {
             game::order_move(unit, world_pos(rally));

@@ -742,22 +742,6 @@ fn guard(slot: u32, at: Cell, now: u32) -> f32 {
         .sum()
 }
 
-/// The power of the enemy's armed units and towers around a place, as the player knows them.
-pub(crate) fn guard_at(slot: u32, at: Cell) -> f32 {
-    if fog() {
-        return guard(slot, at, game::ticks());
-    }
-    let me = Player::of_slot(slot);
-    (0..10)
-        .filter(|&s| s != slot && !me.allied_with(s))
-        .map(Player::of_slot)
-        .filter(|p| p.live())
-        .flat_map(Player::units)
-        .filter(|u| u.def().armed() && !u.unfinished() && distance(u.cell(), at) <= army::GUARD)
-        .map(army::power)
-        .sum()
-}
-
 /// How far an anti-air weapon guards what stands round it, in cells, and how many cells of way one is worth to a wave of
 /// bombers for each wave that was lost. An anti-air unit counts for five minutes where it was last seen.
 const SOFT_REACH: i32 = 40;
@@ -787,6 +771,18 @@ fn softest(slot: u32, home: Cell, now: u32, failed: u8) -> Option<Contact> {
 pub fn look(slot: u32, home: Cell, stuck: bool, failed: u8) -> World {
     let now = game::ticks();
     let me = Player::of_slot(slot);
+    // Where the player's buildings stand, for an enemy that comes near one of them far from the base (`DEFEND_ALL`).
+    let mut held = [Cell { x: 0, y: 0 }; army::BUILDINGS_SEEN];
+    let mut held_count = 0;
+    if army::DEFEND_ALL {
+        for unit in me.units().filter(|u| !u.def().mobile()) {
+            if held_count < army::BUILDINGS_SEEN {
+                held[held_count] = unit.cell();
+                held_count += 1;
+            }
+        }
+    }
+    let raided = |at: Cell| held[..held_count].iter().any(|c| distance(*c, at) <= army::DEFEND_NEAR);
     let mut building: Option<(i32, Contact)> = None;
     let mut any: Option<(i32, Contact)> = None;
     let mut intruder: Option<(i32, Contact)> = None;
@@ -829,7 +825,7 @@ pub fn look(slot: u32, home: Cell, stuck: bool, failed: u8) -> World {
             commander = Some((d, c));
         }
         let armed = c.flags & (MOBILE | ARMED) == MOBILE | ARMED && c.flags & UNFINISHED == 0;
-        if armed && nearer(&intruder) && (d <= army::DEFEND || army::raided(me, c.cell())) {
+        if armed && nearer(&intruder) && (d <= army::DEFEND || raided(c.cell())) {
             intruder = Some((d, c));
         }
     }
