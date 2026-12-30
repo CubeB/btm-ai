@@ -70,6 +70,7 @@ def build(what):
         with place():
             done = subprocess.run(["sh", "build.sh", folder], cwd=source, env=env, capture_output=True, text=True)
         if done.returncode:
+            shutil.rmtree(built, ignore_errors=True)
             sys.exit(f"{ref} does not build:\n{done.stdout}{done.stderr}")
     return built
 
@@ -126,7 +127,8 @@ def read(path, seat, ticks):
             elif m := COM.search(line):
                 near[int(m[2])] += 0 <= int(m[3]) < 800
             elif m := DEATH.search(line):
-                deaths.setdefault(int(m[2]), int(m[1]))
+                if int(m[2]) < 2:  # not the raiders' commander
+                    deaths.setdefault(int(m[2]), int(m[1]))
             elif m := LOG.search(line):
                 log[int(m[2])][m[3]].append((int(m[1]), dict(w.split("=", 1) for w in m[4].split() if "=" in w)))
             elif m := STACK.search(line):
@@ -217,6 +219,7 @@ def main():
     p.add_argument("--seeds", default="1")
     p.add_argument("--keep", default="last", help="the run's folder in results/quick")
     p.add_argument("--raiders", action="store_true", help="a third player sends packs of Flashes at both players' extractors (raiders/); the maps need three starts")
+    p.add_argument("--raid", default="", help="settings of the raiders, as start=15000,size=4,grows=1800")
     p.add_argument("--also", action="append", default=[], help="the folder of one more mod for each match, as a map pack (may be given more than once)")
     p.add_argument("--core", help="the match runner (or CORE); else BTM/core/target/release/core")
     a = p.parse_args()
@@ -253,6 +256,8 @@ def main():
         with open(stem + ".txt", "w", encoding="utf-8", newline="\n") as f:
             f.write(text)
         cmd += ["--mod-dir", os.path.join(ROOT, "referee"), "--mod-setting", f"3:every={EVERY}", "--mod-setting", "3:units=1", "--mod-dir", os.path.join(ROOT, "meter")]
+        if a.raid:  # the raiders are the fifth mod, after the two builds, the referee and the meter
+            cmd += [word for pair in a.raid.split(",") for word in ("--mod-setting", f"5:{pair}")]
         for folder in [os.path.join(ROOT, "raiders")] * a.raiders + a.also:
             cmd += ["--mod-dir", folder]
         with open(stem + ".log", "w", encoding="utf-8") as log:
