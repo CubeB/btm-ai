@@ -355,6 +355,29 @@ pub(crate) const DEFEND_ALL: bool = crate::knob::knob!("DEFEND_ALL", 0) != 0.0;
 pub(crate) const DEFEND_NEAR: i32 = crate::knob::knob!("DEFEND_NEAR", 16) as i32;
 pub(crate) const BUILDINGS_SEEN: usize = 128;
 
+/// Whether the units that wait at home go together for a raid on the player's outlying buildings: an enemy fighting unit
+/// within `PACK_NEAR` cells of one and no farther than `PACK_FAR` from the base, when they are at least `PACK_ODDS` times
+/// as strong as the raiders there. Fewer of them would only die one by one.
+const PACKS: bool = crate::knob::knob!("PACKS", 0) != 0.0;
+const PACK_NEAR: i32 = crate::knob::knob!("PACK_NEAR", 24) as i32;
+const PACK_FAR: i32 = crate::knob::knob!("PACK_FAR", 140) as i32;
+const PACK_ODDS: f32 = crate::knob::knob!("PACK_ODDS", 0.5);
+/// The enemies this near the raider that is gone for count with it.
+const PACK_WIDE: i32 = 16;
+
+/// The raider that the units at home go for (`PACKS`): the one nearest the base, if `strength` is enough for its pack.
+fn pack(slot: u32, home: Cell, strength: f32) -> Option<Unit> {
+    let me = Player::of_slot(slot);
+    let raiders = || sight::enemy(slot).filter(|k| k.def.mobile() && k.def.armed() && !k.def.flies() && !k.def.is_commander() && !k.unfinished && k.fresh());
+    let raids = |at: Cell| distance(at, home) <= PACK_FAR && me.units().any(|u| !u.def().mobile() && distance(u.cell(), at) <= PACK_NEAR);
+    let first = raiders().filter(|k| raids(k.cell)).min_by_key(|k| distance(k.cell, home))?;
+    let theirs: f32 = raiders()
+        .filter(|k| distance(k.cell, first.cell) <= PACK_WIDE)
+        .map(|k| sqrt(k.def.max_health() as f32 * k.def.steady_firepower()))
+        .sum();
+    (strength >= PACK_ODDS * theirs).then_some(first.unit)
+}
+
 /// Whether the wave's target is the nearest enemy building that the army can beat what guards, not the nearest of all:
 /// one whose guard, times `SAFE_ODDS`, is no stronger than the player's fighting units together.
 pub(crate) const SAFE_TARGET: bool = crate::knob::knob!("SAFE_TARGET", 0) != 0.0;
@@ -891,6 +914,13 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
     game::mark(6, memory.attacking as i32 + 10 * world.split as i32);
     // Units that wait for the next wave stand by the bare extractors far from the base.
     let sentries = sentries(me, world.home, || army().filter(|u| !memory.in_wave(*u)));
+    // A raid on the outlying buildings is met by all that waits at home, or by none of it (`PACKS`).
+    let raider = if PACKS && world.intruder.is_none() {
+        let strength = army().filter(|u| !memory.in_wave(*u) && goes(u.def())).map(power).sum();
+        pack(slot, world.home, strength)
+    } else {
+        None
+    };
     for unit in army() {
         let goes = goes(unit.def());
         // A wave called home goes to the rally point, but for its units that are already near the base.
@@ -910,6 +940,12 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             send(unit);
             continue;
         }
+        if let Some(raider) = raider.filter(|_| goes && !memory.in_wave(unit)) {
+            if unit.free() || unit.order_target().is_none() {
+                strike(unit, raider);
+            }
+            continue;
+        }
         // A sentry goes to its extractor, and with an enemy at the base it goes for that like the rest.
         if let Some(&(_, extractor)) = sentries.iter().flatten().find(|s| s.0 == unit && !memory.in_wave(unit)) {
             match world.intruder {
@@ -920,7 +956,9 @@ pub fn pass(slot: u32, memory: &mut Memory, world: &World, now: u32) {
             continue;
         }
         // Who defends the base does not run after a raider across the map.
-        if CHASE_BACK && !memory.in_wave(unit) && distance(unit.cell(), world.home) > DEFEND && chases(slot, unit, world.home) {
+        // (With `PACKS`, one after an enemy among the player's own buildings is left to it.)
+        let among = || PACKS && unit.order_target().is_some_and(|t| me.units().any(|u| !u.def().mobile() && distance(u.cell(), sight::cell(slot, t)) <= PACK_NEAR));
+        if CHASE_BACK && !memory.in_wave(unit) && distance(unit.cell(), world.home) > DEFEND && chases(slot, unit, world.home) && !among() {
             game::order_move(unit, world_pos(rally));
             continue;
         }

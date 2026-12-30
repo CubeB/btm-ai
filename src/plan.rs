@@ -482,7 +482,7 @@ fn census(player: Player, memory: &mut Memory, now: u32) -> Census {
             }
         } else if is_energy(def) {
             c.energy += 1;
-        } else if def.armed() {
+        } else if def.armed() && (!GROUND_TOWER || def.anti_air().is_none()) {
             c.towers += 1;
         }
     }
@@ -500,6 +500,10 @@ const ENERGY_LEAD: u32 = knob!("ENERGY_LEAD", 1) as u32;
 const FACTORIES: u32 = knob!("FACTORIES", 5) as u32;
 /// The gun towers of a base: this many for each factory, and no more than `Level::towers`.
 const TOWERS_EACH: u32 = knob!("TOWERS_EACH", 1) as u32;
+/// Whether the gun towers of the plan are guns for the ground alone. The cheapest armed building is an anti-air missile
+/// tower, which does next to nothing to a tank; without this it is what gets built, and the anti-air towers of the air
+/// arm fill the count besides.
+const GROUND_TOWER: bool = knob!("GROUND_TOWER", 1) != 0.0;
 /// Metal makers are built while energy is to spare, to this many.
 const MAKERS: u32 = knob!("MAKERS", 4) as u32;
 /// The energy that must be coming in beyond what is used before a metal maker is built.
@@ -708,7 +712,7 @@ pub fn fits(def: Def, want: Want) -> bool {
         Want::Energy => is_energy(def),
         Want::Factory => def.is_builder(),
         Want::Maker => def.makes_metal(),
-        Want::Tower => !def.is_builder() && !def.extracts_metal() && !def.makes_metal() && !is_energy(def) && def.firepower() > 0.0,
+        Want::Tower => !def.is_builder() && !def.extracts_metal() && !def.makes_metal() && !is_energy(def) && def.firepower() > 0.0 && (!GROUND_TOWER || def.anti_air().is_none()),
         Want::Storage => crate::energy::is_store(def),
         Want::Bunker => scrap::is_store(def),
     }
