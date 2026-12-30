@@ -43,7 +43,9 @@ const PAYBACK: f32 = knob!("TIER2_PAYBACK", 0);
 /// quarter of all the metal such a player makes in twenty minutes.
 const EXTRACTORS: u32 = knob!("TIER2_EXTRACTORS", 8) as u32;
 const INCOME: f32 = knob!("TIER2_INCOME", 12);
-const FIGHTERS: u32 = knob!("TIER2_FIGHTERS", 3) as u32;
+/// Twelve fighting units, not three: in a match against people the advanced factory was begun at eight minutes with five
+/// standing, and the player was overrun before it gave anything back.
+const FIGHTERS: u32 = knob!("TIER2_FIGHTERS", 12) as u32;
 /// The second tier is begun only with this chance of winning or better, by the metal of the two sides' units
 /// (`World::chance`; 0: whatever the chance).
 const AHEAD: f32 = knob!("TIER2_AHEAD", 0);
