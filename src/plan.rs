@@ -503,7 +503,7 @@ const TOWERS_EACH: u32 = knob!("TOWERS_EACH", 1) as u32;
 /// Whether the gun towers of the plan are guns for the ground alone. The cheapest armed building is an anti-air missile
 /// tower, which does next to nothing to a tank; without this it is what gets built, and the anti-air towers of the air
 /// arm fill the count besides.
-const GROUND_TOWER: bool = knob!("GROUND_TOWER", 1) != 0.0;
+const GROUND_TOWER: bool = knob!("GROUND_TOWER", 0) != 0.0;
 /// Metal makers are built while energy is to spare, to this many.
 const MAKERS: u32 = knob!("MAKERS", 4) as u32;
 /// The energy that must be coming in beyond what is used before a metal maker is built.
